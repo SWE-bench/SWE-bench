@@ -79,6 +79,21 @@ def parse_log_pytest_options(log: str, test_spec: TestSpec) -> dict[str, str]:
     return test_status_map
 
 
+def parse_log_pylint(log: str, test_spec: TestSpec) -> dict[str, str]:
+    """Recover skipped node IDs from pytest's verbose output."""
+    skipped_nodes = re.findall(
+        r"^(\S+\.py::[^\r\n]+?) SKIPPED(?: \([^\r\n]*\))?(?: +\[ *\d+%\])? *\r?$",
+        log,
+        re.MULTILINE,
+    )
+    # The -rA skip summary has file/line numbers only. Use progress lines
+    # as a fallback and prefer explicit statuses from the short summary.
+    skip_log = "\n".join(f"SKIPPED {node_id}" for node_id in skipped_nodes)
+    return parse_log_pytest_options(skip_log, test_spec) | parse_log_pytest_options(
+        log, test_spec
+    )
+
+
 def parse_log_django(log: str, test_spec: TestSpec) -> dict[str, str]:
     """
     Parser for test logs generated with Django tester framework
@@ -282,7 +297,6 @@ parse_log_xarray = parse_log_pytest
 
 parse_log_pydicom = parse_log_pytest_options
 parse_log_requests = parse_log_pytest_options
-parse_log_pylint = parse_log_pytest_options
 
 parse_log_astropy = parse_log_pytest_v2
 parse_log_scikit = parse_log_pytest_v2
