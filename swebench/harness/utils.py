@@ -257,12 +257,20 @@ def make_test_spec(instance: dict) -> TestSpec:
     """
     f2p = instance["FAIL_TO_PASS"]
     p2p = instance["PASS_TO_PASS"]
+    eval_commands = parse_eval_script(instance["eval_script"])
+    if instance["log_parser"] == "parse_log_pylint":
+        for i, command in enumerate(eval_commands[:-1]):
+            if (
+                command.startswith("pytest ")
+                and END_TEST_OUTPUT in eval_commands[i + 1]
+            ):
+                # Pytest reports skipped node IDs only in verbose progress output.
+                eval_commands[i] = command.replace("pytest ", "pytest -v ", 1)
+                break
     return TestSpec(
         instance_id=instance["instance_id"],
         image=instance["image"],
-        eval_script_list=record_test_exit_code(
-            parse_eval_script(instance["eval_script"])
-        ),
+        eval_script_list=record_test_exit_code(eval_commands),
         repo=instance["repo"],
         version=instance["version"],
         FAIL_TO_PASS=json.loads(f2p) if isinstance(f2p, str) else f2p,
