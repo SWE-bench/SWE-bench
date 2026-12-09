@@ -69,7 +69,7 @@ def parse_log_ruby_unit(log: str, test_spec: TestSpec) -> dict[str, str]:
 def parse_log_rspec_transformed_json(log: str, test_spec: TestSpec) -> dict[str, str]:
     test_status_map = {}
 
-    pattern = r"(.+) - (passed|failed)"
+    pattern = r"(.+) - (passed|failed|pending)$"
 
     for line in log.split("\n"):
         match = re.match(pattern, line.strip())

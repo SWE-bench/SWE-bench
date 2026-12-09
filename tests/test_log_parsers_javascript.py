@@ -1,4 +1,4 @@
-from swebench.harness.log_parsers.javascript import parse_log_jest
+from swebench.harness.log_parsers.javascript import parse_log_highlightjs, parse_log_jest
 from swebench.harness.constants import TestStatus
 
 
@@ -38,3 +38,34 @@ class TestParseLogJest:
         result = parse_log_jest(log, test_spec=None)
 
         assert result == {"works when nested": TestStatus.PASSED.value}
+
+
+class TestParseLogHighlightJS:
+    """Tests for parse_log_highlightjs Mocha nested describe() handling."""
+
+    def test_nested_describe_preserves_outer_suite_and_prevents_collision(self):
+        log = """  SuiteA
+    nested
+      1) fails here
+  SuiteB
+    nested
+      ✔ fails here
+"""
+        result = parse_log_highlightjs(log, test_spec=None)
+        assert result == {
+            "SuiteA.nested.fails here": TestStatus.FAILED.value,
+            "SuiteB.nested.fails here": TestStatus.PASSED.value,
+        }
+
+    def test_sibling_nested_suites_do_not_accumulate(self):
+        log = """  hljs.highlight()
+    first nested
+      ✔ case one (3ms)
+    second nested
+      ✔ case two
+"""
+        result = parse_log_highlightjs(log, test_spec=None)
+        assert result == {
+            "hljs.highlight().first nested.case one": TestStatus.PASSED.value,
+            "hljs.highlight().second nested.case two": TestStatus.PASSED.value,
+        }
