@@ -42,10 +42,9 @@ def parse_log_highlightjs(log: str, test_spec: TestSpec) -> dict[str, str]:
             test_name = remove_timing_str(line.split(")", 1)[1])
             full_name = ".".join(current_suite + [test_name])
             test_status_map[full_name] = TestStatus.FAILED.value
-        elif line and line.startswith(" " * 2):
-            current_suite = [line.strip()]
-        elif line and not line.startswith(" " * 2) and line.startswith(" " * 4):
-            current_suite.append(line.strip())
+        elif line.strip() and line.startswith(" " * 2):
+            indent_level = (len(line) - len(line.lstrip(" "))) // 2
+            current_suite = current_suite[: max(0, indent_level - 1)] + [line.strip()]
 
     return test_status_map
 
