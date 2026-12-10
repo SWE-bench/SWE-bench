@@ -17,7 +17,7 @@ from swebench.logger import setup_logger
 
 
 from swebench.harness.reporting import make_run_report
-from swebench.harness.utils import EvaluationError
+from swebench.harness.utils import EvaluationError, ensure_patch_trailing_newline
 from typing import cast
 
 SANDBOX_ENTRYPOINT = "run_evaluation_modal_entrypoint"
@@ -269,7 +269,7 @@ def run_instance_modal(
             logger,
         ) from e
 
-    patch_diff = pred.get("model_patch", "")
+    patch_diff = ensure_patch_trailing_newline(pred.get("model_patch"))
 
     try:
         patch_file = "/tmp/patch.diff"

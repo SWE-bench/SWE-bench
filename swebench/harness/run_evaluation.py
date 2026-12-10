@@ -43,6 +43,7 @@ from swebench.harness.utils import make_test_spec
 from swebench.task.repo import asset_path, load_task_repo
 from swebench.harness.utils import (
     EvaluationError,
+    ensure_patch_trailing_newline,
     load_swebench_dataset,
     get_predictions_from_file,
     run_threadpool,
@@ -288,7 +289,7 @@ def run_instance(
         if not skip_patch:
             # Copy model prediction as patch file to container
             patch_file = Path(log_dir / "patch.diff")
-            patch_file.write_text(pred["model_patch"] or "")
+            patch_file.write_text(ensure_patch_trailing_newline(pred["model_patch"]))
             logger.info(
                 f"Intermediate patch for {instance_id} written to {patch_file}, now applying to container..."
             )

@@ -271,3 +271,18 @@ def make_test_spec(instance: dict) -> TestSpec:
         eval_type=instance["eval_type"],
         image_assets=_parse_image_assets(instance.get("image_assets")),
     )
+
+
+def ensure_patch_trailing_newline(patch: str | None) -> str:
+    """Ensure a non-empty unified diff terminates with a trailing LF.
+
+    ``git apply`` exits 128 (``error: corrupt patch``) on patches missing a
+    final newline, bypassing ``--3way`` and causing v5.0.0+ patch application
+    to abort with ``APPLY_PATCH_FAIL``. Unlike ``rstrip() + "\\n"``, this
+    preserves trailing blank context lines inside hunks.
+    """
+    if not patch:
+        return ""
+    if not patch.endswith("\n"):
+        return patch + "\n"
+    return patch
