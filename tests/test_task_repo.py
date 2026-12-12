@@ -189,3 +189,34 @@ def test_an_empty_split_names_what_the_repo_holds(tmp_path):
 
     with pytest.raises(ValueError, match="no tasks in split 'test'.*py_noop"):
         load_instances("unused", "test", None, str(tmp_path))
+
+
+def test_named_gold_prediction_from_an_unpublished_split(tmp_path, monkeypatch):
+    from swebench.harness import run_evaluation
+    from swebench.harness.utils import get_predictions_from_file
+
+    monkeypatch.setattr(run_evaluation, "RUN_EVALUATION_LOG_DIR", tmp_path / "logs")
+    _config(tmp_path, splits=("test",))
+    _task(tmp_path, "a__a-1", split="test")
+    _task(tmp_path, "c__c-3", split="deprecated")
+    repo = str(tmp_path)
+    ids = ["c__c-3"]
+    gold = get_predictions_from_file("gold", "unused", "test", repo, ids)
+    predictions = {p["instance_id"]: p for p in gold}
+
+    def select(requested):
+        return run_evaluation.get_dataset_from_preds(
+            "unused", "test", requested, predictions, "run", False, task_repo=repo
+        )
+
+    assert [i["instance_id"] for i in select(ids)] == ids
+    # Ordinary runs must still respect the split.
+    with pytest.raises(ValueError, match="c__c-3"):
+        select(None)
+
+    # A full predictions file may also have valid, unselected tasks.
+    predictions["a__a-1"] = {**gold[0], "instance_id": "a__a-1"}
+    assert [i["instance_id"] for i in select(ids)] == ids
+    predictions["unknown"] = {**gold[0], "instance_id": "unknown"}
+    with pytest.raises(ValueError, match="unknown"):
+        select(ids)
