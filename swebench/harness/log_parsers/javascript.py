@@ -755,12 +755,19 @@ def parse_log_tap(log: str, test_spec: TestSpec) -> dict[str, str]:
 
     # Pattern to match TAP result lines
     pattern = r"^(ok|not ok) (\d+) (.+)$"
+    skip_directive = re.compile(r"\s+#\s*SKIP(?:\s+.*)?$", re.IGNORECASE)
 
     for line in log.split("\n"):
         match = re.match(pattern, line.strip())
         if match:
             status, _test_number, test_name = match.groups()
-            if status == "ok":
+            # TAP appends the skip directive and optional reason to the test ID.
+            skip = skip_directive.search(test_name)
+            if skip:
+                test_name = test_name[: skip.start()]
+            if skip and status == "ok":
+                test_status_map[test_name] = TestStatus.SKIPPED.value
+            elif status == "ok":
                 test_status_map[test_name] = TestStatus.PASSED.value
             elif status == "not ok":
                 test_status_map[test_name] = TestStatus.FAILED.value

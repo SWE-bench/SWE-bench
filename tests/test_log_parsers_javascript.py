@@ -1,4 +1,4 @@
-from swebench.harness.log_parsers.javascript import parse_log_jest
+from swebench.harness.log_parsers.javascript import parse_log_jest, parse_log_tap
 from swebench.harness.constants import TestStatus
 
 
@@ -38,3 +38,38 @@ class TestParseLogJest:
         result = parse_log_jest(log, test_spec=None)
 
         assert result == {"works when nested": TestStatus.PASSED.value}
+
+
+class TestParseLogTap:
+    def test_skip_preserves_test_id_and_grading(self):
+        from swebench.harness.constants import FAIL_TO_PASS, PASS_TO_PASS
+        from swebench.harness.grading import get_eval_tests_report
+
+        log = """TAP version 13
+ok 1 - open
+ok 2 - restore # SKIP local only
+ok 3 - save # SKIP
+ok 4 parse #1235
+not ok 5 retry
+1..5
+"""
+        result = parse_log_tap(log, test_spec=None)
+        assert result == {
+            "- open": TestStatus.PASSED.value,
+            "- restore": TestStatus.SKIPPED.value,
+            "- save": TestStatus.SKIPPED.value,
+            "parse #1235": TestStatus.PASSED.value,
+            "retry": TestStatus.FAILED.value,
+        }
+        report = get_eval_tests_report(
+            result, {FAIL_TO_PASS: ["- save"], PASS_TO_PASS: ["- restore"]}
+        )
+        assert report[FAIL_TO_PASS]["failure"] == ["- save"]
+        assert report[PASS_TO_PASS]["success"] == ["- restore"]
+
+    def test_skip_directive_is_case_insensitive_and_requires_a_word_boundary(self):
+        result = parse_log_tap("ok 1 load # skip offline\nok 2 handles #skipper", None)
+        assert result == {
+            "load": TestStatus.SKIPPED.value,
+            "handles #skipper": TestStatus.PASSED.value,
+        }
