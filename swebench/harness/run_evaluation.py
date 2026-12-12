@@ -554,8 +554,12 @@ def get_dataset_from_preds(
     If instance_ids is provided, only return instances with those IDs.
     If exclude_completed is True, only return instances that have not been run yet.
     """
-    # load dataset
-    dataset = load_instances(dataset_name, split, None, task_repo)
+    # A named task can be in any split. Validate the entire predictions file
+    # against the repo before narrowing it to the requested IDs below.
+    if task_repo and instance_ids:
+        dataset = load_task_repo(task_repo)
+    else:
+        dataset = load_instances(dataset_name, split, None, task_repo)
     dataset_ids = {i["instance_id"] for i in dataset}
 
     if instance_ids:
