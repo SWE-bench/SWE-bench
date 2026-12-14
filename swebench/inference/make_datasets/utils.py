@@ -154,17 +154,9 @@ class ContextManager:
 
     def __enter__(self):
         os.chdir(self.repo_path)
-        cmd = f"git reset --hard {self.base_commit} && git clean -fdxq"
-        if self.verbose:
-            subprocess.run(cmd, shell=True, check=True)
-        else:
-            subprocess.run(
-                cmd,
-                shell=True,
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+        stdio = {} if self.verbose else {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        subprocess.run(["git", "reset", "--hard", str(self.base_commit)], check=True, **stdio)
+        subprocess.run(["git", "clean", "-fdxq"], check=True, **stdio)
         return self
 
     def get_environment(self):
