@@ -13,7 +13,7 @@ def parse_log_cargo(log: str, test_spec: TestSpec) -> dict[str, str]:
     """
     test_status_map = {}
 
-    pattern = r"^test\s+(\S+)\s+\.\.\.\s+(\w+)$"
+    pattern = r"^test\s+(\S+)(?: - should panic)?\s+\.\.\.\s+(ok|FAILED|ignored(?:, .*)?)$"
 
     for line in log.split("\n"):
         match = re.match(pattern, line.strip())
@@ -23,6 +23,8 @@ def parse_log_cargo(log: str, test_spec: TestSpec) -> dict[str, str]:
                 test_status_map[test_name] = TestStatus.PASSED.value
             elif outcome == "FAILED":
                 test_status_map[test_name] = TestStatus.FAILED.value
+            elif outcome.startswith("ignored"):
+                test_status_map[test_name] = TestStatus.SKIPPED.value
 
     return test_status_map
 
