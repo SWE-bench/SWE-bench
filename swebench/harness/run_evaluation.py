@@ -62,6 +62,92 @@ DOCKER_CLIENT_TIMEOUT = int(os.environ.get("SWEBENCH_DOCKER_TIMEOUT", "1800"))
 DOCKER_CLIENT_POOL_SIZE = int(os.environ.get("SWEBENCH_DOCKER_POOL_SIZE", "128"))
 
 
+# git status --porcelain XY codes, including the unmodified space.
+# docker combines stdout and stderr, so a warning line must not count as a path.
+_PORCELAIN_CODES = set(" MADRCUT?!")
+
+
+def _meaningful_worktree_status(status: str) -> str:
+    """Drop untracked reject files so they cannot count as an applied edit.
+
+    `git apply --check --reverse` succeeds on an unchanged base when the patch's
+    `a/` and `b/` sides are swapped, and the failed fallbacks often leave only
+    untracked `.rej` / `.orig` files behind. A tracked file with that suffix
+    is still a real change.
+    """
+    kept: list[str] = []
+    for line in status.splitlines():
+        if (
+            len(line) < 4
+            or line[2] != " "
+            or line[0] not in _PORCELAIN_CODES
+            or line[1] not in _PORCELAIN_CODES
+        ):
+            continue
+        entry = line[3:].strip()
+        if len(entry) >= 2 and entry[0] == '"' and entry[-1] == '"':
+            entry = entry[1:-1]
+        if " -> " in entry:
+            entry = entry.split(" -> ", 1)[1]
+        # `patch` leaves untracked `*.rej` / `*.orig` after a rejected hunk.
+        # A tracked file with that suffix is source, not a leftover.
+        if line.startswith("??") and entry.endswith((".orig", ".rej")):
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
+def _worktree_changed(status_before: str, status_after: str) -> bool:
+    return _meaningful_worktree_status(status_before) != _meaningful_worktree_status(
+        status_after
+    )
+
+
+def _apply_model_patch(container, logger) -> tuple[bool, str]:
+    """Apply CONTAINER_PATCH_FILE. A command counts only when the worktree changed.
+
+    Exit code 0 is not enough: `git apply --3way` can report a clean apply for a
+    reversed patch whose pre-image blob is already in the object store and still
+    leave the tree untouched. The final `--check --reverse` has the same false
+    success on an unchanged base, because the `+` side already matches it.
+    """
+
+    def run(cmd):
+        return container.exec_run(cmd, workdir=CONTAINER_WORKDIR, user=CONTAINER_USER)
+
+    def porcelain() -> str:
+        val = run("git status --porcelain --untracked-files=all")
+        return val.output.decode("utf-8")
+
+    output = ""
+    baseline = porcelain()
+    for attempt, git_apply_cmd in enumerate(GIT_APPLY_CMDS):
+        if attempt:
+            # a failed attempt (notably --reject) leaves partial state behind,
+            # which makes every later command fail; restart from a pristine tree
+            run(["/bin/bash", "-c", "git checkout -- . ; git clean -fd"])
+            baseline = porcelain()
+        val = run(f"{git_apply_cmd} {CONTAINER_PATCH_FILE}")
+        output = val.output.decode("utf-8")
+        if val.exit_code == 0 and _worktree_changed(baseline, porcelain()):
+            logger.info(f"{APPLY_PATCH_PASS}:\n{output}")
+            return True, output
+        if val.exit_code == 0:
+            logger.info(
+                f"Command exited 0 but the worktree was unchanged: {git_apply_cmd}"
+            )
+        else:
+            logger.info(f"Failed to apply patch to container: {git_apply_cmd}")
+    # the chain can leave the patch fully applied while each command still exited non-zero
+    reverse_check = run(f"git apply --check --reverse {CONTAINER_PATCH_FILE}")
+    if reverse_check.exit_code == 0 and _worktree_changed(baseline, porcelain()):
+        logger.info(f"{APPLY_PATCH_PASS}: verified already applied")
+        return True, output
+    if reverse_check.exit_code == 0:
+        logger.info(f"{APPLY_PATCH_FAIL}: patch made no changes (reversed?)")
+    return False, output
+
+
 def _docker_client() -> docker.DockerClient:
     return docker.from_env(
         timeout=DOCKER_CLIENT_TIMEOUT,
@@ -297,42 +383,12 @@ def run_instance(
             )
 
             # Attempt to apply patch to container
-            applied_patch = False
-            for attempt, git_apply_cmd in enumerate(GIT_APPLY_CMDS):
-                if attempt:
-                    # a failed attempt (notably --reject) leaves partial state behind,
-                    # which makes every later command fail; restart from a pristine tree
-                    container.exec_run(
-                        ["/bin/bash", "-c", "git checkout -- . ; git clean -fd"],
-                        workdir=CONTAINER_WORKDIR,
-                        user=CONTAINER_USER,
-                    )
-                val = container.exec_run(
-                    f"{git_apply_cmd} {CONTAINER_PATCH_FILE}",
-                    workdir=CONTAINER_WORKDIR,
-                    user=CONTAINER_USER,
-                )
-                if val.exit_code == 0:
-                    logger.info(f"{APPLY_PATCH_PASS}:\n{val.output.decode('utf-8')}")
-                    applied_patch = True
-                    break
-                else:
-                    logger.info(f"Failed to apply patch to container: {git_apply_cmd}")
+            applied_patch, apply_output = _apply_model_patch(container, logger)
             if not applied_patch:
-                # the chain can leave the patch fully applied while each command still exited non-zero
-                reverse_check = container.exec_run(
-                    f"git apply --check --reverse {CONTAINER_PATCH_FILE}",
-                    workdir=CONTAINER_WORKDIR,
-                    user=CONTAINER_USER,
-                )
-                if reverse_check.exit_code == 0:
-                    logger.info(f"{APPLY_PATCH_PASS}: verified already applied")
-                    applied_patch = True
-            if not applied_patch:
-                logger.info(f"{APPLY_PATCH_FAIL}:\n{val.output.decode('utf-8')}")
+                logger.info(f"{APPLY_PATCH_FAIL}:\n{apply_output}")
                 raise EvaluationError(
                     instance_id,
-                    f"{APPLY_PATCH_FAIL}:\n{val.output.decode('utf-8')}",
+                    f"{APPLY_PATCH_FAIL}:\n{apply_output}",
                     logger,
                 )
         else:
