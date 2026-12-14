@@ -68,11 +68,12 @@ _PORCELAIN_CODES = set(" MADRCUT?!")
 
 
 def _meaningful_worktree_status(status: str) -> str:
-    """Drop patch leftovers so a `.rej` / `.orig` cannot count as an applied edit.
+    """Drop untracked reject files so they cannot count as an applied edit.
 
     `git apply --check --reverse` succeeds on an unchanged base when the patch's
     `a/` and `b/` sides are swapped, and the failed fallbacks often leave only
-    reject files behind.
+    untracked `.rej` / `.orig` files behind. A tracked file with that suffix
+    is still a real change.
     """
     kept: list[str] = []
     for line in status.splitlines():
@@ -88,7 +89,9 @@ def _meaningful_worktree_status(status: str) -> str:
             entry = entry[1:-1]
         if " -> " in entry:
             entry = entry.split(" -> ", 1)[1]
-        if entry.endswith((".orig", ".rej")):
+        # `patch` leaves untracked `*.rej` / `*.orig` after a rejected hunk.
+        # A tracked file with that suffix is source, not a leftover.
+        if line.startswith("??") and entry.endswith((".orig", ".rej")):
             continue
         kept.append(line)
     return "\n".join(kept)

@@ -61,6 +61,7 @@ def test_reject_artifacts_do_not_count_as_edits():
     )
     noisy = "warning: LF will be replaced by CRLF\n?? file.txt.rej\n"
     assert _meaningful_worktree_status(noisy) == ""
+    assert _meaningful_worktree_status(" M keep.orig\n") == " M keep.orig"
 
 
 def test_reversed_patch_without_preimage_is_not_applied(tmp_path):
@@ -116,6 +117,21 @@ def test_new_file_patch_is_applied(tmp_path):
 
     assert applied is True
     assert (repo / "added.txt").read_text() == "new\n"
+
+
+def test_tracked_orig_file_patch_is_applied(tmp_path):
+    repo = new_repo(tmp_path)
+    (repo / "keep.orig").write_text("base\n")
+    git(repo, "add", "keep.orig")
+    git(repo, "commit", "-qm", "orig")
+    (repo / "keep.orig").write_text("changed\n")
+    (tmp_path / "patch.diff").write_bytes(git(repo, "diff").stdout)
+    git(repo, "checkout", "-q", "--", "keep.orig")
+
+    applied, _ = _apply_model_patch(LocalContainer(repo, tmp_path), LOGGER)
+
+    assert applied is True
+    assert (repo / "keep.orig").read_text() == "changed\n"
 
 
 def test_deletion_patch_is_applied(tmp_path):
