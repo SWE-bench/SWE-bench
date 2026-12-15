@@ -33,6 +33,7 @@ swebench_image = modal.Image.debian_slim().pip_install("swebench", "tenacity")
 from swebench.harness.constants import (
     APPLY_PATCH_FAIL,
     APPLY_PATCH_PASS,
+    LOG_REPORT,
     RUN_EVALUATION_LOG_DIR,
 )
 from swebench.harness.grading import get_eval_report
@@ -426,7 +427,7 @@ def run_instances_modal(
                 log_dir = get_log_dir(
                     predictions[test_spec.instance_id], run_id, test_spec.instance_id
                 )
-                if log_dir.exists():
+                if (log_dir / LOG_REPORT).is_file():
                     continue
                 run_test_specs.append(test_spec)
 
@@ -459,7 +460,7 @@ def run_instances_modal(
                         f.write(result.test_output)
                     with open(log_dir / "patch.diff", "w") as f:
                         f.write(result.patch_diff)
-                    with open(log_dir / "report.json", "w") as f:
+                    with open(log_dir / LOG_REPORT, "w") as f:
                         try:
                             report_json = json.loads(result.report_json_str)
                             json.dump(report_json, f, indent=4)
