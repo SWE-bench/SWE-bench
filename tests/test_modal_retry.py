@@ -9,7 +9,10 @@ from swebench.harness.modal_eval import run_evaluation_modal as modal_runner
 
 
 @pytest.mark.parametrize("entrypoint", ["cli", "runner"])
-@pytest.mark.parametrize("failure_report", [None, "", '{"owner__repo-3":'])
+@pytest.mark.parametrize(
+    "failure_report",
+    [None, "", '{"owner__repo-3":', "null", '{"owner__repo-3":{"resolved":"false"}}'],
+)
 def test_modal_resume_retries_failed_report(
     tmp_path, monkeypatch, entrypoint, failure_report
 ):
@@ -33,7 +36,7 @@ def test_modal_resume_retries_failed_report(
         calls.append([spec.instance_id for spec, *_ in args])
         results = []
         for instance in calls[-1]:
-            errored = instance == failed and len(calls) == 1
+            errored = instance == failed and len(calls) <= 2
             results.append(
                 modal_runner.TestOutput(
                     instance_id=instance,
@@ -81,17 +84,26 @@ def test_modal_resume_retries_failed_report(
         model_dir / failed / "run_instance.log"
     ).read_text() == "transient sandbox failure"
     failed_report = model_dir / failed / "report.json"
-    left_failed_report = failed_report.exists()
+    assert not failed_report.exists()
     if failure_report is not None:
         failed_report.write_text(failure_report)
 
     run()
     assert calls == [[resolved, unresolved, failed], [failed]]
-    assert not left_failed_report
+    if failure_report is not None:
+        assert failed_report.read_text() == failure_report
+    summary = json.loads((run_dir / "results.json").read_text())
+    assert summary["completed_ids"] == [resolved, unresolved]
+    assert summary["resolved_ids"] == [resolved]
+    assert summary["unresolved_ids"] == [unresolved]
+    assert summary["error_ids"] == [failed]
+
+    run()
+    assert calls == [[resolved, unresolved, failed], [failed], [failed]]
     summary = json.loads((run_dir / "results.json").read_text())
     assert summary["resolved_ids"] == [resolved, failed]
     assert summary["unresolved_ids"] == [unresolved]
     assert summary["error_ids"] == []
 
     run()
-    assert len(calls) == 2
+    assert len(calls) == 3

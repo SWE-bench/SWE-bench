@@ -33,12 +33,11 @@ from swebench.harness.docker_utils import (
 )
 import logging
 from swebench.harness.grading import get_eval_report
-from swebench.harness.reporting import make_run_report
+from swebench.harness.reporting import make_run_report, read_modal_resolution
 from swebench.harness.modal_eval import (
     run_instances_modal,
     validate_modal_credentials,
 )
-from swebench.harness.modal_eval.run_evaluation_modal import has_complete_modal_report
 from swebench.types import TestSpec
 from swebench.harness.utils import make_test_spec
 from swebench.task.repo import asset_path, load_task_repo
@@ -620,7 +619,7 @@ def get_dataset_from_preds(
             / LOG_REPORT
         )
         completed = (
-            has_complete_modal_report(report_file, instance["instance_id"])
+            read_modal_resolution(report_file, instance["instance_id"]) is not None
             if modal
             else report_file.exists()
         )
