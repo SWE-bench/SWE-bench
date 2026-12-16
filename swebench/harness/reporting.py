@@ -13,11 +13,29 @@ from swebench.harness.infra_failure import TIER_ENVIRONMENT, classify_logs
 from swebench.image_builder.docker_utils import list_images
 
 
+def read_modal_resolution(report_path: Path, instance_id: str) -> Optional[bool]:
+    if not report_path.is_file():
+        return None
+    try:
+        resolved = json.loads(report_path.read_text())[instance_id]["resolved"]
+    except (
+        FileNotFoundError,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        KeyError,
+        TypeError,
+    ):
+        return None
+    return resolved if isinstance(resolved, bool) else None
+
+
 def make_run_report(
     predictions: dict,
     full_dataset: list,
     run_id: str,
     client: Optional[docker.DockerClient] = None,
+    *,
+    modal: bool = False,
 ) -> Path:
     """
     Make a final evaluation and run report of the instances that have been run.
@@ -28,6 +46,7 @@ def make_run_report(
         full_dataset (list): List of all instances
         run_id (str): Run ID
         client (docker.DockerClient): Docker client (optional)
+        modal (bool): Require a valid Modal report to count an instance as completed
 
     Returns:
         Path to report file
@@ -63,7 +82,14 @@ def make_run_report(
             / prediction["instance_id"]
             / LOG_REPORT
         )
-        if report_file.exists():
+        if modal:
+            resolved = read_modal_resolution(report_file, instance_id)
+            if resolved is None:
+                error_ids.add(instance_id)
+            else:
+                completed_ids.add(instance_id)
+                (resolved_ids if resolved else unresolved_ids).add(instance_id)
+        elif report_file.exists():
             # If report file exists, then the instance has been run
             completed_ids.add(instance_id)
             try:

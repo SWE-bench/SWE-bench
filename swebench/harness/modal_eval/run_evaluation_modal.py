@@ -16,7 +16,7 @@ from pathlib import Path
 from swebench.logger import setup_logger
 
 
-from swebench.harness.reporting import make_run_report
+from swebench.harness.reporting import make_run_report, read_modal_resolution
 from swebench.harness.utils import EvaluationError
 from typing import cast
 
@@ -33,6 +33,7 @@ swebench_image = modal.Image.debian_slim().pip_install("swebench", "tenacity")
 from swebench.harness.constants import (
     APPLY_PATCH_FAIL,
     APPLY_PATCH_PASS,
+    LOG_REPORT,
     RUN_EVALUATION_LOG_DIR,
 )
 from swebench.harness.grading import get_eval_report
@@ -426,7 +427,10 @@ def run_instances_modal(
                 log_dir = get_log_dir(
                     predictions[test_spec.instance_id], run_id, test_spec.instance_id
                 )
-                if log_dir.exists():
+                if (
+                    read_modal_resolution(log_dir / LOG_REPORT, test_spec.instance_id)
+                    is not None
+                ):
                     continue
                 run_test_specs.append(test_spec)
 
@@ -459,12 +463,9 @@ def run_instances_modal(
                         f.write(result.test_output)
                     with open(log_dir / "patch.diff", "w") as f:
                         f.write(result.patch_diff)
-                    with open(log_dir / "report.json", "w") as f:
-                        try:
-                            report_json = json.loads(result.report_json_str)
-                            json.dump(report_json, f, indent=4)
-                        except Exception:
-                            # This happens if the test fails with any exception
-                            print(f"{result.instance_id}: no report.json")
+                    if result.errored:
+                        print(f"{result.instance_id}: no report.json")
+                    else:
+                        (log_dir / LOG_REPORT).write_text(result.report_json_str)
 
-            make_run_report(predictions, full_dataset, run_id)
+            make_run_report(predictions, full_dataset, run_id, modal=True)

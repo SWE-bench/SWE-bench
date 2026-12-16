@@ -33,7 +33,7 @@ from swebench.harness.docker_utils import (
 )
 import logging
 from swebench.harness.grading import get_eval_report
-from swebench.harness.reporting import make_run_report
+from swebench.harness.reporting import make_run_report, read_modal_resolution
 from swebench.harness.modal_eval import (
     run_instances_modal,
     validate_modal_credentials,
@@ -548,6 +548,8 @@ def get_dataset_from_preds(
     rewrite_reports: bool,
     exclude_completed: bool = True,
     task_repo: str | None = None,
+    *,
+    modal: bool = False,
 ):
     """
     Return only instances that have predictions and are in the dataset.
@@ -616,7 +618,12 @@ def get_dataset_from_preds(
             / prediction["instance_id"]
             / LOG_REPORT
         )
-        if report_file.exists():
+        completed = (
+            read_modal_resolution(report_file, instance["instance_id"]) is not None
+            if modal
+            else report_file.exists()
+        )
+        if completed:
             completed_ids.add(instance["instance_id"])
 
     if completed_ids and exclude_completed:
@@ -746,6 +753,7 @@ def main(
         run_id,
         rewrite_reports,
         task_repo=task_repo,
+        modal=modal,
     )
     full_dataset = load_instances(dataset_name, split, instance_ids, task_repo)
 
