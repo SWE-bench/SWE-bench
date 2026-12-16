@@ -400,6 +400,22 @@ def run_instance_modal(
         )
 
 
+def has_complete_modal_report(report_path: Path, instance_id: str) -> bool:
+    if not report_path.is_file():
+        return False
+    try:
+        report = json.loads(report_path.read_text())
+        return isinstance(report[instance_id]["resolved"], bool)
+    except (
+        FileNotFoundError,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        KeyError,
+        TypeError,
+    ):
+        return False
+
+
 def run_instances_modal(
     predictions: dict,
     instances: list,
@@ -427,7 +443,9 @@ def run_instances_modal(
                 log_dir = get_log_dir(
                     predictions[test_spec.instance_id], run_id, test_spec.instance_id
                 )
-                if (log_dir / LOG_REPORT).is_file():
+                if has_complete_modal_report(
+                    log_dir / LOG_REPORT, test_spec.instance_id
+                ):
                     continue
                 run_test_specs.append(test_spec)
 
@@ -460,12 +478,9 @@ def run_instances_modal(
                         f.write(result.test_output)
                     with open(log_dir / "patch.diff", "w") as f:
                         f.write(result.patch_diff)
-                    with open(log_dir / LOG_REPORT, "w") as f:
-                        try:
-                            report_json = json.loads(result.report_json_str)
-                            json.dump(report_json, f, indent=4)
-                        except Exception:
-                            # This happens if the test fails with any exception
-                            print(f"{result.instance_id}: no report.json")
+                    if result.errored:
+                        print(f"{result.instance_id}: no report.json")
+                    else:
+                        (log_dir / LOG_REPORT).write_text(result.report_json_str)
 
             make_run_report(predictions, full_dataset, run_id)
