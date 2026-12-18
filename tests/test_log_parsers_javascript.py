@@ -1,5 +1,6 @@
+from swebench.harness.constants import FAIL_TO_PASS, PASS_TO_PASS, TestStatus
+from swebench.harness.grading import get_eval_tests_report
 from swebench.harness.log_parsers.javascript import parse_log_jest
-from swebench.harness.constants import TestStatus
 
 
 class TestParseLogJest:
@@ -9,7 +10,7 @@ class TestParseLogJest:
         """Test parsing normal verbose Jest output."""
         log = """✓ adds two numbers (2 ms)
 ✕ subtracts two numbers
-○ skipped test
+○ skipped skipped test
 """
         result = parse_log_jest(log, test_spec=None)
 
@@ -17,6 +18,34 @@ class TestParseLogJest:
         assert result["adds two numbers"] == TestStatus.PASSED.value
         assert result["subtracts two numbers"] == TestStatus.FAILED.value
         assert result["skipped test"] == TestStatus.SKIPPED.value
+
+    def test_skipped_title_matches_executed_title(self):
+        log = """✓ fixed
+○ skipped unchanged
+○ skipped still broken
+○ plain title
+"""
+        result = parse_log_jest(log, test_spec=None)
+        assert result["unchanged"] == TestStatus.SKIPPED.value
+        assert result["plain title"] == TestStatus.SKIPPED.value
+        report = get_eval_tests_report(
+            result,
+            {FAIL_TO_PASS: ["fixed", "still broken"], PASS_TO_PASS: ["unchanged"]},
+        )
+        assert report[FAIL_TO_PASS]["failure"] == ["still broken"]
+        assert report[PASS_TO_PASS]["success"] == ["unchanged"]
+
+    def test_skipped_duplicate_does_not_hide_executed_tests(self):
+        # Different describe blocks may contain the same title.
+        log = """✕ broken
+✓ fixed
+○ skipped broken
+○ skipped fixed
+"""
+        assert parse_log_jest(log, test_spec=None) == {
+            "broken": TestStatus.FAILED.value,
+            "fixed": TestStatus.PASSED.value,
+        }
 
     def test_same_test_name_stable_with_and_without_duration(self):
         """Jest only prints a "(N ms)" duration suffix above a small timing threshold,
