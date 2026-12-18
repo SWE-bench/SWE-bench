@@ -647,7 +647,10 @@ def parse_log_jest(log: str, test_spec: TestSpec) -> dict[str, str]:
             elif status_symbol == "✕":
                 test_status_map[test_name] = TestStatus.FAILED.value
             elif status_symbol == "○":
-                test_status_map[test_name] = TestStatus.SKIPPED.value
+                # Jest prints "○ skipped <title>". A skipped namesake in another
+                # describe block must not overwrite an executed test's result.
+                test_name = test_name.removeprefix("skipped ")
+                test_status_map.setdefault(test_name, TestStatus.SKIPPED.value)
     return test_status_map
 
 
