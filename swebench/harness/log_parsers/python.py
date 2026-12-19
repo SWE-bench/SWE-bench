@@ -218,7 +218,8 @@ def parse_log_seaborn(log: str, test_spec: TestSpec) -> dict[str, str]:
 
 def parse_log_sympy(log: str, test_spec: TestSpec) -> dict[str, str]:
     """
-    Parser for test logs generated with Sympy framework
+    Parse SymPy logs. A bare test name used for grading must pass in every
+    file that reports it, even when only the failure summary names the file.
 
     Args:
         log (str): log content
@@ -231,6 +232,9 @@ def parse_log_sympy(log: str, test_spec: TestSpec) -> dict[str, str]:
     for match in matches:
         test_case = f"{match[1]}.py:{match[2]}"
         test_status_map[test_case] = TestStatus.FAILED.value
+        name = match[2].removeprefix(":")
+        if (match[0] or match[3]) and re.fullmatch(r"test_\w+", name):
+            test_status_map[name] = TestStatus.FAILED.value
     for line in log.split("\n"):
         line = line.strip()
         if line.startswith("test_"):
@@ -242,7 +246,7 @@ def parse_log_sympy(log: str, test_spec: TestSpec) -> dict[str, str]:
                 test_status_map[test] = TestStatus.FAILED.value
             if line.endswith(" ok"):
                 test = line.split()[0]
-                test_status_map[test] = TestStatus.PASSED.value
+                test_status_map.setdefault(test, TestStatus.PASSED.value)
     return test_status_map
 
 
