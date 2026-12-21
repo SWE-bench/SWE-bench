@@ -369,21 +369,27 @@ def parse_log_lighthouse(log: str, test_spec: TestSpec) -> dict[str, str]:
         return parse_log_lighthouse_jest(log, test_spec)
 
     test_status_map = {}
-    log_split_by_cmd = log.split("./node_modules/.bin/mocha --reporter json")
-    for log in log_split_by_cmd[1:]:
-        for test in re.findall(
-            r"\"fullTitle\"\:\s\"(.*)\",\n",
-            log.split('"passes": [')[-1].rsplit("]", 1)[0],
-            re.MULTILINE,
-        ):
-            test_status_map[test] = TestStatus.PASSED.value
-
-        for test in re.findall(
-            r"\"fullTitle\"\:\s\"(.*)\",\n",
-            log.split('"failures": [')[-1].rsplit("],", 1)[0],
-            re.MULTILINE,
-        ):
-            test_status_map[test] = TestStatus.FAILED.value
+    decoder = json.JSONDecoder()
+    for output in log.split("./node_modules/.bin/mocha --reporter json")[1:]:
+        for start in re.finditer(r"(?m)^[ \t]*(\{)", output):
+            try:
+                report, _ = decoder.raw_decode(output, start.start(1))
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(report.get("passes"), list) or not isinstance(
+                report.get("failures"), list
+            ):
+                continue
+            for field, status in (
+                ("passes", TestStatus.PASSED),
+                ("failures", TestStatus.FAILED),
+            ):
+                for test in report[field]:
+                    if isinstance(test, dict) and isinstance(
+                        test.get("fullTitle"), str
+                    ):
+                        test_status_map[test["fullTitle"]] = status.value
+            break
     return test_status_map
 
 
