@@ -43,6 +43,23 @@ FAILED
         assert result["com.example.Test > testTwo"] == TestStatus.PASSED.value
         assert result["com.example.Test > testThree"] == TestStatus.FAILED.value
 
+    def test_interleaved_warning_on_test_name_line(self):
+        log = """TestLatLonDocValuesQueries > testSmallSetDistance WARNING: Using incubator modules: jdk.incubator.vector
+WARNING: A command line option has enabled the Security Manager
+WARNING: The Security Manager is deprecated and will be removed in a future release
+PASSED
+TestLatLonDocValuesQueries > testNarrowPolygonCloseToNorthPole PASSED
+TestLatLonDocValuesQueries > testPolygonBasics WARNING: Using incubator modules: jdk.incubator.vector
+FAILED
+"""
+        result = parse_log_gradle_custom(log, test_spec=None)
+
+        assert result == {
+            "TestLatLonDocValuesQueries > testSmallSetDistance": TestStatus.PASSED.value,
+            "TestLatLonDocValuesQueries > testNarrowPolygonCloseToNorthPole": TestStatus.PASSED.value,
+            "TestLatLonDocValuesQueries > testPolygonBasics": TestStatus.FAILED.value,
+        }
+
 
 class TestParseLogMaven:
     """Tests for parse_log_maven used by Gson, Druid, JavaParser."""

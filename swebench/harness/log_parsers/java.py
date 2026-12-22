@@ -97,10 +97,9 @@ def parse_log_gradle_custom(log: str, test_spec: TestSpec) -> dict[str, str]:
     # [^>] ensures we don't match lines starting with > (shell prompts, etc.)
     full_pattern = r"^([^>].+)\s+(PASSED|FAILED)$"
 
-    # Pattern for test name without status (race condition case)
-    # e.g., "com.example.Test > testMethod" followed by warnings, then "PASSED"
+    # A JVM warning can appear on the test name line before the standalone status.
     # Must also start with [^>] for consistency
-    test_name_pattern = r"^([^>]\S*\s+>\s+\S+)$"
+    test_name_pattern = r"^([^>]\S*\s+>\s+\S+)(?:\s+WARNING:.*)?$"
 
     # Pattern for standalone status line
     status_only_pattern = r"^(PASSED|FAILED)$"
