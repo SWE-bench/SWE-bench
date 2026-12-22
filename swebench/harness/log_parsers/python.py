@@ -5,6 +5,21 @@ from swebench.types import TestSpec
 
 _SKIP_SUMMARY_COUNT = re.compile(r"^\[\d+\]$")
 
+# Django prints a test's description on one line and, when the test has a
+# docstring, puts the result suffix on the docstring continuation line:
+#     test_ticket11881 (aggregation.tests.AggregateTestCase)
+#     Subqueries do not needlessly contain ORDER BY ... ok
+# Match the bare description line so the suffix can be attributed back to it.
+_DJANGO_TEST_DESC = re.compile(r"^test_\S+(?:\[[^\]]*\])? \([\w.]+\)$")
+_DJANGO_RESULT_SUFFIXES = (
+    " ... ok",
+    " ... OK",
+    " ...  OK",
+    " ... skipped",
+    " ... FAIL",
+    " ... ERROR",
+)
+
 
 def _is_skip_summary(status: str, name: str) -> bool:
     """True for pytest's ``SKIPPED [N] path:line: reason`` summary, where [N] is not a test.
@@ -92,8 +107,24 @@ def parse_log_django(log: str, test_spec: TestSpec) -> dict[str, str]:
     lines = log.split("\n")
 
     prev_test = None
+    pending_desc = None
+
+    def _record(test: str, status: str) -> None:
+        test_status_map[test] = status
+        # Some dataset entries are the docstring text itself, so keep both keys.
+        if pending_desc is not None and not _DJANGO_TEST_DESC.match(test):
+            prior = test_status_map.get(pending_desc)
+            if prior not in (TestStatus.FAILED.value, TestStatus.ERROR.value):
+                test_status_map[pending_desc] = status
+
     for line in lines:
         line = line.strip()
+        desc_line = (
+            line
+            if _DJANGO_TEST_DESC.match(line)
+            and not line.endswith(_DJANGO_RESULT_SUFFIXES)
+            else None
+        )
 
         # This isn't ideal but the test output spans multiple lines
         if "--version is equivalent to version" in line:
@@ -116,20 +147,20 @@ def parse_log_django(log: str, test_spec: TestSpec) -> dict[str, str]:
                 ):
                     line = line.split("...", 1)[-1].strip()
                 test = line.rsplit(suffix, 1)[0]
-                test_status_map[test] = TestStatus.PASSED.value
+                _record(test, TestStatus.PASSED.value)
                 break
         if " ... skipped" in line:
             test = line.split(" ... skipped")[0]
-            test_status_map[test] = TestStatus.SKIPPED.value
+            _record(test, TestStatus.SKIPPED.value)
         if line.endswith(" ... FAIL"):
             test = line.split(" ... FAIL")[0]
-            test_status_map[test] = TestStatus.FAILED.value
+            _record(test, TestStatus.FAILED.value)
         if line.startswith("FAIL:"):
             test = line.split()[1].strip()
             test_status_map[test] = TestStatus.FAILED.value
         if line.endswith(" ... ERROR"):
             test = line.split(" ... ERROR")[0]
-            test_status_map[test] = TestStatus.ERROR.value
+            _record(test, TestStatus.ERROR.value)
         if line.startswith("ERROR:"):
             test = line.split()[1].strip()
             test_status_map[test] = TestStatus.ERROR.value
@@ -139,6 +170,8 @@ def parse_log_django(log: str, test_spec: TestSpec) -> dict[str, str]:
             # between "..." and "ok" message
             test = prev_test
             test_status_map[test] = TestStatus.PASSED.value
+
+        pending_desc = desc_line
 
     # TODO: This is very brittle, we should do better
     # There's a bug in the django logger, such that sometimes a test output near the end gets
