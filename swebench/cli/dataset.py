@@ -1,6 +1,6 @@
 """`swebench dataset` — build, collect and version task instances."""
 
-from typing import Optional
+from typing import Annotated, Optional
 
 import typer
 
@@ -179,3 +179,34 @@ def collect(
         max_pulls=max_pulls,
         cutoff_date=cutoff_date,
     )
+
+
+@dataset_app.command("check-junit")
+def check_junit(
+    baseline: Annotated[str, typer.Argument(help="pytest JUnit XML before the fix")],
+    candidate: Annotated[str, typer.Argument(help="pytest JUnit XML after the fix")],
+    require: Annotated[
+        list[str],
+        typer.Option("--require", help="Required failing classname::name (repeatable)"),
+    ],
+):
+    """Check a reference repair against two runs of the same tests.
+
+    Generate both reports with pytest --junitxml, keeping the test patch fixed.
+    The command reports missing and skipped baseline passes as regressions.
+    Exit codes: 0 passed, 1 blocked, 2 invalid reports or missing reproduction.
+    This diagnostic does not change harness grades or write tests.json.
+    """
+    import json
+    from pathlib import Path
+
+    from swebench.task.junit import compare_junit
+
+    try:
+        report = compare_junit(Path(baseline), Path(candidate), require)
+    except (OSError, ValueError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(json.dumps(report, indent=2))
+    if report["blocking"]:
+        raise typer.Exit(1)
