@@ -247,11 +247,15 @@ def get_eval_tests_report(
         check_p2p(test_case, eval_status_map, p2p_success, p2p_failure)
 
     # Fail-only repositories use parsers that usually record only failing tests.
-    # A failed test outside FAIL_TO_PASS and PASS_TO_PASS is still a regression:
-    # without this check an empty PASS_TO_PASS list makes it invisible and the
-    # instance resolves even though another test in the suite broke (#701).
+    # A failed test outside the gold lists is still a regression: without this
+    # check an empty PASS_TO_PASS list makes it invisible and the instance
+    # resolves even though another test in the suite broke (#701). F2F/P2F tests
+    # are already tracked in their own buckets when calculate_to_fail=True, so
+    # they must not also be reported as P2P regressions.
     if eval_type == EvalType.FAIL_ONLY:
         known_cases = set(gold_results[FAIL_TO_PASS]) | set(gold_results[PASS_TO_PASS])
+        known_cases.update(gold_results.get(FAIL_TO_FAIL, []))
+        known_cases.update(gold_results.get(PASS_TO_FAIL, []))
         for test_case, status in eval_status_map.items():
             if test_case not in known_cases and status == TestStatus.FAILED.value:
                 p2p_failure.append(test_case)

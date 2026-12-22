@@ -9,7 +9,9 @@ so the instance scored RESOLVED_FULL despite a real failure in the log.
 
 from swebench.harness.constants import (
     END_TEST_OUTPUT,
+    FAIL_TO_FAIL,
     FAIL_TO_PASS,
+    PASS_TO_FAIL,
     PASS_TO_PASS,
     START_TEST_OUTPUT,
     EvalType,
@@ -115,3 +117,54 @@ def test_chartjs_fail_only_log_does_not_resolve_with_unlisted_failure(tmp_path):
     assert result["tests_status"][FAIL_TO_PASS]["success"] == ["target test"]
     # parse_log_chart_js keeps the whitespace before "FAILED", as real Chart.js ids do.
     assert result["tests_status"][PASS_TO_PASS]["failure"] == ["regression test "]
+
+
+def test_fail_to_fail_is_not_reported_as_p2p_regression_when_calculate_to_fail():
+    report = get_eval_tests_report(
+        {"target": PASSED, "legacy": FAILED},
+        {
+            FAIL_TO_PASS: ["target"],
+            PASS_TO_PASS: [],
+            FAIL_TO_FAIL: ["legacy"],
+            PASS_TO_FAIL: [],
+        },
+        calculate_to_fail=True,
+        eval_type=EvalType.FAIL_ONLY,
+    )
+    assert report[PASS_TO_PASS]["failure"] == []
+    assert report[FAIL_TO_FAIL]["failure"] == ["legacy"]
+    assert get_resolution_status(report) == ResolvedStatus.FULL.value
+
+
+def test_pass_to_fail_is_not_reported_as_p2p_regression_when_calculate_to_fail():
+    report = get_eval_tests_report(
+        {"target": PASSED, "expected_failure": FAILED},
+        {
+            FAIL_TO_PASS: ["target"],
+            PASS_TO_PASS: [],
+            FAIL_TO_FAIL: [],
+            PASS_TO_FAIL: ["expected_failure"],
+        },
+        calculate_to_fail=True,
+        eval_type=EvalType.FAIL_ONLY,
+    )
+    assert report[PASS_TO_PASS]["failure"] == []
+    assert report[PASS_TO_FAIL]["failure"] == ["expected_failure"]
+    assert get_resolution_status(report) == ResolvedStatus.FULL.value
+
+
+def test_unknown_failure_still_blocks_with_calculate_to_fail_enabled():
+    report = get_eval_tests_report(
+        {"target": PASSED, "legacy": FAILED, "other": FAILED},
+        {
+            FAIL_TO_PASS: ["target"],
+            PASS_TO_PASS: [],
+            FAIL_TO_FAIL: ["legacy"],
+            PASS_TO_FAIL: [],
+        },
+        calculate_to_fail=True,
+        eval_type=EvalType.FAIL_ONLY,
+    )
+    assert report[PASS_TO_PASS]["failure"] == ["other"]
+    assert report[FAIL_TO_FAIL]["failure"] == ["legacy"]
+    assert get_resolution_status(report) == ResolvedStatus.NO.value
