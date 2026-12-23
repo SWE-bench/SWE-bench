@@ -170,9 +170,10 @@ def verify(
             elif not holds and iid in claimed:
                 result.false_positives.append(iid)
 
-        # A claim with no artifact directory at all. Must be collected before the
-        # temp clone is removed.
+        # A claim needs both a dataset instance and an artifact directory. An
+        # unknown id must not become verifiable merely by shipping a directory.
+        # Collect these before the temp clone is removed.
         present = {d.name for d in logs.iterdir() if d.is_dir()}
-        result.unbacked_claims.extend(sorted(claimed - present))
+        result.unbacked_claims.extend(sorted(claimed - (present & instances.keys())))
 
     return result
