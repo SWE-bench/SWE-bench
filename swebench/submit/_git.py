@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 
 class GitError(RuntimeError):
@@ -42,6 +43,13 @@ def to_https(url: str) -> str:
     if url.startswith("git@"):
         host, _, path = url[4:].partition(":")
         return f"https://{host}/{path}"
+    if url.startswith("ssh://"):
+        parsed = urlsplit(url)
+        if parsed.hostname:
+            host = parsed.hostname
+            if ":" in host:  # Preserve brackets around IPv6 hosts.
+                host = f"[{host}]"
+            return f"https://{host}{parsed.path}"
     return url
 
 
