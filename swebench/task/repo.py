@@ -79,12 +79,12 @@ def dump_yaml(data: dict) -> str:
 
 
 def load_yaml(path: Path) -> dict:
-    return yaml.safe_load(path.read_text())
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
 def _read(path: Path) -> str:
     # newline="" so CRLF inside a patch survives verbatim
-    with open(path, newline="") as fh:
+    with open(path, encoding="utf-8", newline="") as fh:
         return fh.read()
 
 
@@ -114,7 +114,7 @@ def load_task(task_dir: str | Path) -> dict:
     for column, filename in OPTIONAL_FILE.items():
         path = task_dir / filename
         instance[column] = _read(path) if path.is_file() else ""
-    instance.update(json.loads((task_dir / TESTS_FILE).read_text()))
+    instance.update(json.loads((task_dir / TESTS_FILE).read_text(encoding="utf-8")))
     return instance
 
 
@@ -145,7 +145,7 @@ def load_dockerfiles(
     if instance_ids is not None:
         wanted = set(instance_ids)
         dirs = [d for d in dirs if d.name in wanted]
-    return {d.name: (d / "Dockerfile").read_text() for d in dirs}
+    return {d.name: (d / "Dockerfile").read_text(encoding="utf-8") for d in dirs}
 
 
 def task_paths(

@@ -123,7 +123,9 @@ def write_parquets(
             written[f"{dataset}/{split}"] = path
         card = eval_config(repo_path, dataset)
         if card:
-            (out / EVAL_FILE).write_text(card.read_text())
+            (out / EVAL_FILE).write_text(
+                card.read_text(encoding="utf-8"), encoding="utf-8"
+            )
             written[f"{dataset}/{EVAL_FILE}"] = out / EVAL_FILE
     return written
 

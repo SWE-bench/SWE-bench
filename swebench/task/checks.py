@@ -96,7 +96,7 @@ def _check_task(
     tests_path = task_dir / TESTS_FILE
     if tests_path.is_file():
         try:
-            tests = json.loads(tests_path.read_text())
+            tests = json.loads(tests_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as e:
             return [*problems, Problem(where, f"{TESTS_FILE} is not valid JSON: {e}")]
         for key in TEST_KEYS:
@@ -126,7 +126,10 @@ def _check_task(
         unknown = sorted(set(claimed) - known_datasets)
         if unknown:
             problems.append(
-                Problem(where, f"datasets not published by {CONFIG_FILE}: {' '.join(unknown)}")
+                Problem(
+                    where,
+                    f"datasets not published by {CONFIG_FILE}: {' '.join(unknown)}",
+                )
             )
 
     split = meta.get("split")
@@ -142,7 +145,7 @@ def _check_task(
         )
 
     if (task_dir / "eval.sh").is_file():
-        script = (task_dir / "eval.sh").read_text()
+        script = (task_dir / "eval.sh").read_text(encoding="utf-8")
         for marker in EVAL_MARKERS:
             if marker not in script:
                 problems.append(Problem(where, f"eval.sh has no {marker!r} marker"))
@@ -151,7 +154,7 @@ def _check_task(
         if (
             path.is_file()
             and path.stat().st_size
-            and "diff --git" not in path.read_text(errors="replace")
+            and "diff --git" not in path.read_text(encoding="utf-8", errors="replace")
         ):
             problems.append(Problem(where, f"{name} does not look like a diff"))
     return problems
@@ -189,7 +192,7 @@ def check_task_repo(repo_path: str | Path, fix: bool = False) -> list[Problem]:
         publishable = sorted(s for s in used if s and s != DEPRECATED_SPLIT)
         if publishable and publishable != sorted(known_splits):
             config["splits"] = publishable
-            (repo_path / CONFIG_FILE).write_text(dump_yaml(config))
+            (repo_path / CONFIG_FILE).write_text(dump_yaml(config), encoding="utf-8")
             problems = [
                 p for p in problems if not (p.fixable and CONFIG_FILE in p.message)
             ]
@@ -201,7 +204,7 @@ def check_task_repo(repo_path: str | Path, fix: bool = False) -> list[Problem]:
             derived = expected_image(task_dir.name)
             if meta.get("image") != derived:
                 meta["image"] = derived
-                meta_path.write_text(dump_yaml(meta))
+                meta_path.write_text(dump_yaml(meta), encoding="utf-8")
                 problems = [
                     p
                     for p in problems
