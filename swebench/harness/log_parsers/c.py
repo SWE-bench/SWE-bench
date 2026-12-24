@@ -79,7 +79,12 @@ def parse_log_doctest(log: str, test_spec: TestSpec) -> dict[str, str]:
                 name = f"{testcase_name} > {subcase_name}"
 
                 expressions = subcase.findall(".//Expression")
-                subcase_passed = all(
+                # A throw escaping the subcase has no failed Expression. An
+                # expected throw is nested inside a successful CHECK_THROWS.
+                unhandled = subcase.find("Exception") is not None or (
+                    subcase.find(".//SubCase/Exception") is not None
+                )
+                subcase_passed = not unhandled and all(
                     expr.get("success") == "true" for expr in expressions
                 )
 
