@@ -1,4 +1,4 @@
-from swebench.harness.log_parsers.javascript import parse_log_jest
+from swebench.harness.log_parsers.javascript import parse_log_jest, parse_log_vitest
 from swebench.harness.constants import TestStatus
 
 
@@ -38,3 +38,21 @@ class TestParseLogJest:
         result = parse_log_jest(log, test_spec=None)
 
         assert result == {"works when nested": TestStatus.PASSED.value}
+
+
+class TestParseLogVitest:
+    def test_numbered_tests_with_and_without_durations(self):
+        log = """
+ ✓ numbers.test.js > comments 1
+ × numbers.test.js > comments 2
+ ↓ numbers.test.js > comments 3 [skipped]
+ ✓ numbers.test.js > comments 4 32ms
+ ✓ numbers.test.js > comments 5 1.5s
+"""
+        assert parse_log_vitest(log, test_spec=None) == {
+            "numbers.test.js > comments 1": TestStatus.PASSED.value,
+            "numbers.test.js > comments 2": TestStatus.FAILED.value,
+            "numbers.test.js > comments 3": TestStatus.SKIPPED.value,
+            "numbers.test.js > comments 4": TestStatus.PASSED.value,
+            "numbers.test.js > comments 5": TestStatus.PASSED.value,
+        }

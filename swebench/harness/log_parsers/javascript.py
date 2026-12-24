@@ -678,7 +678,8 @@ def parse_log_vitest(log: str, test_spec: TestSpec) -> dict[str, str]:
     """
     test_status_map = {}
 
-    pattern = r"^\s*(✓|×|↓)\s(.+?)(?:\s(\d+\s*m?s?|\[skipped\]))?$"
+    # a duration always carries its unit; a bare trailing number belongs to the name
+    pattern = r"^\s*(✓|×|↓)\s(.+?)(?:\s(\d+(?:\.\d+)?\s*m?s|\[skipped\]))?$"
 
     for line in log.split("\n"):
         match = re.match(pattern, line.strip())
