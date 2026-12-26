@@ -90,3 +90,15 @@ class TestParseLogMaven:
         assert len(result) == 2
         assert result["com.example.Test#testOne"] == TestStatus.PASSED.value
         assert result["com.example.Test#testTwo"] == TestStatus.PASSED.value
+
+    def test_shell_quoted_selectors(self):
+        """Bash xtrace quotes the whole -Dtest argument for nested classes."""
+        log = """+ mvnd test -B '-Dtest=com.example.Outer$Nested#testOne'
+[INFO] BUILD SUCCESS
++ mvnd test -B -Dtest=Default '-Dtest=com.example.Test#testTwo[0: input]' -pl module
+[INFO] BUILD FAILURE
+"""
+        assert parse_log_maven(log, test_spec=None) == {
+            "com.example.Outer$Nested#testOne": TestStatus.PASSED.value,
+            "com.example.Test#testTwo[0: input]": TestStatus.FAILED.value,
+        }
