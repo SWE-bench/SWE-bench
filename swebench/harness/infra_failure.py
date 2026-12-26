@@ -15,6 +15,7 @@ Two properties are deliberate:
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 
@@ -77,10 +78,15 @@ def classify_text(text: str) -> tuple[str, str] | None:
 
 
 def classify_logs(*log_paths: str | Path) -> tuple[str, str] | None:
-    """Classify the concatenated contents of whichever log paths exist."""
+    """Classify the concatenated contents of the readable logs."""
     chunks = []
     for log_path in log_paths:
         path = Path(log_path)
-        if path.exists():
+        try:
             chunks.append(path.read_text(errors="replace"))
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            # Classification is advisory. Keep the grade and try the other logs.
+            logging.getLogger(__name__).warning("Could not read %s: %s", path, exc)
     return classify_text("\n".join(chunks))
