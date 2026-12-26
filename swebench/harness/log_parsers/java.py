@@ -24,13 +24,15 @@ def parse_log_maven(log: str, test_spec: TestSpec) -> dict[str, str]:
 
     # Get the test name from the command used to execute the test.
     # Assumes we run evaluation with set -x
-    test_name_pattern = r"^.*-Dtest=(\S+).*$"
+    # Bash xtrace quotes the entire argument for nested or parameterized tests.
+    test_name_pattern = r"'-Dtest=([^']+)'|-Dtest=(\S+)"
     result_pattern = r"^.*BUILD (SUCCESS|FAILURE)$"
 
     for line in log.split("\n"):
-        test_name_match = re.match(test_name_pattern, line.strip())
-        if test_name_match:
-            pending_tests.append(test_name_match.groups()[0])
+        selectors = re.findall(test_name_pattern, line)
+        if selectors:
+            quoted, unquoted = selectors[-1]
+            pending_tests.append(quoted or unquoted)
 
         result_match = re.match(result_pattern, line.strip())
         if result_match:
