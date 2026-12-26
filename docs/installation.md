@@ -15,7 +15,7 @@ For most users, the standard installation is the best option:
 
 ```bash
 # Clone the repository
-git clone https://github.com/princeton-nlp/SWE-bench.git
+git clone https://github.com/SWE-bench/SWE-bench.git
 cd SWE-bench
 
 # Install the package
