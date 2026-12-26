@@ -127,3 +127,22 @@ def test_genuine_failure_is_not_flagged(monkeypatch, tmp_path):
     assert report["unresolved_ids"] == [instance_id]
     assert report["infra_failure_ids"] == []
     assert report["ambiguous_failure_ids"] == []
+
+
+def test_unreadable_log_does_not_block_the_run_report(monkeypatch, tmp_path, caplog):
+    run_id = "infra-unreadable"
+    predictions, dataset, instance_id = _write_run(
+        monkeypatch, tmp_path, run_id, GENUINE_TEST_FAILURE
+    )
+    log_dir = tmp_path / "logs" / run_id / "gold" / instance_id
+    # A directory at the log path forces a real read error even when running as root.
+    (log_dir / LOG_TEST_OUTPUT).unlink()
+    (log_dir / LOG_TEST_OUTPUT).mkdir()
+    (log_dir / LOG_INSTANCE).write_text("Cannot connect to the Docker daemon")
+
+    report = json.loads(make_run_report(predictions, dataset, run_id).read_text())
+
+    assert report["unresolved_ids"] == [instance_id]
+    assert report["infra_failure_ids"] == [instance_id]
+    assert report["failure_reasons"] == {instance_id: "container_unavailable"}
+    assert LOG_TEST_OUTPUT in caplog.text
