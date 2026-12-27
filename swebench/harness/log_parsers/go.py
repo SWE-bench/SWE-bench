@@ -1,4 +1,5 @@
 import re
+
 from swebench.harness.constants import TestStatus
 from swebench.types import TestSpec
 
@@ -22,12 +23,18 @@ def parse_log_gotest(log: str, test_spec: TestSpec) -> dict[str, str]:
         match = re.match(pattern, line.strip())
         if match:
             status, test_name, _duration = match.groups()
-            if status == "PASS":
-                test_status_map[test_name] = TestStatus.PASSED.value
-            elif status == "FAIL":
+            # go test -v can repeat a name across packages or with -count.
+            # A failure blocks both resolution and maintenance, while a skip
+            # only blocks resolution. Keep the most restrictive result.
+            if status == "FAIL":
                 test_status_map[test_name] = TestStatus.FAILED.value
-            elif status == "SKIP":
+            elif (
+                status == "SKIP"
+                and test_status_map.get(test_name) != TestStatus.FAILED.value
+            ):
                 test_status_map[test_name] = TestStatus.SKIPPED.value
+            elif status == "PASS":
+                test_status_map.setdefault(test_name, TestStatus.PASSED.value)
 
     return test_status_map
 
