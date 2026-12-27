@@ -1,4 +1,4 @@
-from swebench.harness.log_parsers.python import parse_log_seaborn
+from swebench.harness.log_parsers.python import parse_log_pytest_v2, parse_log_seaborn
 from swebench.harness.constants import TestStatus
 
 
@@ -35,4 +35,25 @@ test_b.py::test_two PASSED [100%]
         assert result == {
             "test_a.py::test_one": TestStatus.PASSED.value,
             "test_b.py::test_two": TestStatus.PASSED.value,
+        }
+
+
+class TestParseLogPytestV2:
+    def test_compound_colors_and_short_reset(self):
+        log = (
+            "\x1b[1;32mPASSED\x1b[m tests/test_a.py::test_one\n"
+            "tests/test_a.py::test_two \x1b[31;1mFAILED\x1b[0m\n"
+            "\x1b[32mPASSED\x1b[0m tests/test_a.py::test_three"
+        )
+
+        assert parse_log_pytest_v2(log, test_spec=None) == {
+            "tests/test_a.py::test_one": TestStatus.PASSED.value,
+            "tests/test_a.py::test_two": TestStatus.FAILED.value,
+            "tests/test_a.py::test_three": TestStatus.PASSED.value,
+        }
+
+    def test_literal_duration_parameter(self):
+        node_id = "tests/test_time.py::test_duration[30m]"
+        assert parse_log_pytest_v2(f"PASSED {node_id}", test_spec=None) == {
+            node_id: TestStatus.PASSED.value,
         }

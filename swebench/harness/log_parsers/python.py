@@ -171,7 +171,8 @@ def parse_log_pytest_v2(log: str, test_spec: TestSpec) -> dict[str, str]:
     test_status_map = {}
     escapes = "".join([chr(char) for char in range(1, 32)])
     for line in log.split("\n"):
-        line = re.sub(r"\[(\d+)m", "", line)
+        # Only strip SGR escapes. A literal "[30m]" can be a parameter ID.
+        line = re.sub(r"\x1b\[[0-9;:]*m", "", line)
         translator = str.maketrans("", "", escapes)
         line = line.translate(translator)
         if any([line.startswith(x.value) for x in TestStatus]):
