@@ -112,10 +112,8 @@ def parse_plotly_js(log: str, test_spec: TestSpec) -> dict[str, str]:
     """
     suite_pattern = re.compile(r"(\s+)-\s+(.*?)\s+:")
     test_pattern = re.compile(r"(\s+)\*\s+(.*?)\s+:\s*(.*)")
-    suite_stack = (
-        [],
-        0,
-    )  # (hierarchical list of suite names, number of spaces indicating hierarchy)
+    # Keep the parent suite when a nested suite ends.
+    suite_stack: list[tuple[str, int]] = []
 
     test_status_map = dict()
     for line in log.split("\n"):
@@ -123,17 +121,19 @@ def parse_plotly_js(log: str, test_spec: TestSpec) -> dict[str, str]:
         if suite_match:
             spaces, suite_name = suite_match.groups()
             spaces = len(spaces)
-            while suite_stack[0] and spaces <= suite_stack[1]:
-                suite_stack[0].pop()
-            suite_stack = (suite_stack[0] + [suite_name], spaces)
+            while suite_stack and suite_stack[-1][1] >= spaces:
+                suite_stack.pop()
+            suite_stack.append((suite_name, spaces))
         else:
             test_match = test_pattern.match(line)
             if test_match:
                 spaces, test_name, status = test_match.groups()
                 spaces = len(spaces)
-                while suite_stack[0] and spaces <= suite_stack[1]:
-                    suite_stack[0].pop()
-                full_test_name = ".".join(suite_stack[0] + [test_name])
+                while suite_stack and suite_stack[-1][1] >= spaces:
+                    suite_stack.pop()
+                full_test_name = ".".join(
+                    [name for name, _ in suite_stack] + [test_name]
+                )
                 if "ok" not in status.lower() or "failed" in status.lower():
                     test_status_map[full_test_name] = TestStatus.FAILED.value
                 else:
