@@ -1,4 +1,4 @@
-from swebench.harness.log_parsers.javascript import parse_log_jest
+from swebench.harness.log_parsers.javascript import parse_log_jest, parse_plotly_js
 from swebench.harness.constants import TestStatus
 
 
@@ -38,3 +38,35 @@ class TestParseLogJest:
         result = parse_log_jest(log, test_spec=None)
 
         assert result == {"works when nested": TestStatus.PASSED.value}
+
+
+class TestParsePlotlyJs:
+    def test_sibling_suites_keep_distinct_test_names(self):
+        log = """  - plot_api :
+    - restyle :
+      * updates : ok
+    - relayout :
+      * updates : FAILED
+  - subplot :
+    - restyle :
+      * updates : ok
+    - relayout :
+      * updates : ok
+"""
+        assert parse_plotly_js(log, test_spec=None) == {
+            "plot_api.restyle.updates": TestStatus.PASSED.value,
+            "plot_api.relayout.updates": TestStatus.FAILED.value,
+            "subplot.restyle.updates": TestStatus.PASSED.value,
+            "subplot.relayout.updates": TestStatus.PASSED.value,
+        }
+
+    def test_test_outside_nested_suite_keeps_parent(self):
+        log = """  - plot_api :
+    - restyle :
+      * updates : ok
+    * resets : ok
+"""
+        assert parse_plotly_js(log, test_spec=None) == {
+            "plot_api.restyle.updates": TestStatus.PASSED.value,
+            "plot_api.resets": TestStatus.PASSED.value,
+        }
