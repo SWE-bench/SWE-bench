@@ -113,7 +113,12 @@ def parse_log_micropython_test(log: str, test_spec: TestSpec) -> dict[str, str]:
 def parse_log_googletest(log: str, test_spec: TestSpec) -> dict[str, str]:
     test_status_map = {}
 
-    pattern = r"^.*\[\s*(OK|FAILED)\s*\]\s(.*)\s\(.*\)$"
+    # GoogleTest can omit timings. Require a suite.test ID so that summaries
+    # such as "[  FAILED  ] 1 test, listed below:" are not treated as tests.
+    pattern = (
+        r"^.*\[\s*(OK|FAILED|SKIPPED)\s*\]\s+([^\s,]+\.[^\s,]+)"
+        r"(?:, where .*)?(?: \(\d+ ms\))?$"
+    )
 
     for line in log.split("\n"):
         match = re.match(pattern, line.strip())
@@ -123,6 +128,8 @@ def parse_log_googletest(log: str, test_spec: TestSpec) -> dict[str, str]:
                 test_status_map[test_name] = TestStatus.PASSED.value
             elif status == "FAILED":
                 test_status_map[test_name] = TestStatus.FAILED.value
+            elif status == "SKIPPED":
+                test_status_map[test_name] = TestStatus.SKIPPED.value
 
     return test_status_map
 
