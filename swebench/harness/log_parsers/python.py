@@ -226,11 +226,13 @@ def parse_log_sympy(log: str, test_spec: TestSpec) -> dict[str, str]:
         dict: test case to test status mapping
     """
     test_status_map = {}
+    failed_names = set()
     pattern = r"(_*) (.*)\.py:(.*) (_*)"
     matches = re.findall(pattern, log)
     for match in matches:
         test_case = f"{match[1]}.py:{match[2]}"
         test_status_map[test_case] = TestStatus.FAILED.value
+        failed_names.add(match[2].strip())
     for line in log.split("\n"):
         line = line.strip()
         if line.startswith("test_"):
@@ -242,7 +244,8 @@ def parse_log_sympy(log: str, test_spec: TestSpec) -> dict[str, str]:
                 test_status_map[test] = TestStatus.FAILED.value
             if line.endswith(" ok"):
                 test = line.split()[0]
-                test_status_map[test] = TestStatus.PASSED.value
+                if test not in failed_names:
+                    test_status_map[test] = TestStatus.PASSED.value
     return test_status_map
 
 
