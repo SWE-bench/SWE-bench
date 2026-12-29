@@ -2,6 +2,7 @@ import json
 from argparse import ArgumentParser
 
 from swebench.harness.run_evaluation import _docker_client
+from swebench.harness.utils import get_predictions_from_file
 
 """
 Script for removing containers associated with specified instance IDs.
@@ -9,15 +10,19 @@ Script for removing containers associated with specified instance IDs.
 
 
 def main(instance_ids=None, predictions_path=None, run_id=None):
-    all_ids = set()
-    if predictions_path:
-        with open(predictions_path, "r") as f:
-            predictions = json.loads(f.read())
-            for pred in predictions:
-                all_ids.add(pred["instance_id"])
-
-    if instance_ids:
-        all_ids |= set(instance_ids)
+    all_ids = set(instance_ids or ())
+    if predictions_path is not None:
+        path = str(predictions_path)
+        if path.endswith((".json", ".jsonl")):
+            predictions = get_predictions_from_file(path, dataset_name="", split="")
+        else:
+            # Cleanup also accepts JSON arrays in files without an extension.
+            with open(path) as f:
+                predictions = json.load(f)
+        all_ids.update(pred["instance_id"] for pred in predictions)
+        if not all_ids:  # An empty selection must not turn into a run-wide cleanup.
+            print("Removed 0 container(s).")
+            return
 
     if not all_ids and not run_id:
         print("Provide --instance_ids, --predictions_path or --run_id, exiting.")
