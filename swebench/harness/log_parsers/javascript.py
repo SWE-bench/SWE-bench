@@ -659,7 +659,9 @@ def parse_log_jest_json(log: str, test_spec: TestSpec) -> dict[str, str]:
     """
     test_status_map = {}
 
-    pattern = r"^\[(PASSED|FAILED)\]\s(.+)$"
+    # The jq transform uppercases Jest's assertion status. In particular,
+    # test.skip is PENDING and test.todo is TODO, not a missing assertion.
+    pattern = r"^\[(PASSED|FAILED|PENDING|TODO)\]\s(.+)$"
 
     for line in log.split("\n"):
         match = re.match(pattern, line.strip())
@@ -669,6 +671,8 @@ def parse_log_jest_json(log: str, test_spec: TestSpec) -> dict[str, str]:
                 test_status_map[test_name] = TestStatus.PASSED.value
             elif status == "FAILED":
                 test_status_map[test_name] = TestStatus.FAILED.value
+            elif status in ("PENDING", "TODO"):
+                test_status_map[test_name] = TestStatus.SKIPPED.value
     return test_status_map
 
 
