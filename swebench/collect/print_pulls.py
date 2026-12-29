@@ -10,6 +10,7 @@ import logging
 import os
 
 from datetime import datetime
+from itertools import islice
 from fastcore.xtras import obj2dict
 from swebench.collect.utils import Repo
 from typing import Optional
@@ -39,14 +40,13 @@ def log_all_pulls(
         else None
     )
 
+    pulls = islice(repo.get_all_pulls(), max_pulls)
     with open(output, "w") as file:
-        for i_pull, pull in enumerate(repo.get_all_pulls()):
-            setattr(pull, "resolved_issues", repo.extract_resolved_issues(pull))
-            print(json.dumps(obj2dict(pull)), end="\n", flush=True, file=file)
-            if max_pulls is not None and i_pull >= max_pulls:
-                break
+        for pull in pulls:
             if cutoff_date is not None and pull.created_at < cutoff_date:
                 break
+            setattr(pull, "resolved_issues", repo.extract_resolved_issues(pull))
+            print(json.dumps(obj2dict(pull)), end="\n", flush=True, file=file)
 
 
 def log_single_pull(
