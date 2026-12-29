@@ -29,6 +29,17 @@ def parse_log_gotest(log: str, test_spec: TestSpec) -> dict[str, str]:
             elif status == "SKIP":
                 test_status_map[test_name] = TestStatus.SKIPPED.value
 
+    # Every reported result must belong to a test that the runner started,
+    # and the test process must have emitted its package summary.
+    lines = [line.strip() for line in log.splitlines()]
+    started = {
+        line[len("=== RUN") :].strip() for line in lines if line.startswith("=== RUN")
+    }
+    completed = any(
+        len(line.split()) >= 2 and line.split()[0] in ("ok", "FAIL") for line in lines
+    )
+    if not completed or any(name not in started for name in test_status_map):
+        return {}
     return test_status_map
 
 
