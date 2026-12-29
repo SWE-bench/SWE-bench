@@ -48,6 +48,10 @@ SUITE_RAN = re.compile(
 
 # The eval script records the test command's own exit status under this marker,
 # written after the end-of-output marker so it stays outside the parsed region
+# Parsers whose result lines can be overwritten by printed output and whose
+# runners exit 0 exactly when every test passed.
+EXIT_CODE_STRICT_PARSERS = frozenset({"parse_log_cargo", "parse_log_tap"})
+
 TEST_EXIT_CODE_RE = re.compile(rf"{re.escape(TEST_EXIT_CODE)}:\s*(-?\d+)")
 
 
@@ -171,6 +175,18 @@ def get_logs_eval(test_spec: TestSpec, log_fp: str) -> tuple[dict[str, str], boo
                 status in (TestStatus.FAILED.value, TestStatus.ERROR.value)
                 for status in status_map.values()
             )
+        ):
+            return {}, False
+        # The cargo (Rust) and TAP parsers keep the last result line per test
+        # name, so output printed by the submitted code can mark the required
+        # tests as passed and add an unrelated failing line. That unrelated
+        # failure satisfies the check above, but the runner still exits
+        # non-zero. For these two parsers, a non-zero test exit status means
+        # the run is not graded. Other parsers are unchanged: some runners,
+        # such as SymPy's, exit non-zero on a genuine pass.
+        if test_spec.log_parser in EXIT_CODE_STRICT_PARSERS and exit_code not in (
+            None,
+            0,
         ):
             return {}, False
         return status_map, True
