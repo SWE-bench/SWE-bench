@@ -338,6 +338,33 @@ def run_instance(
         else:
             logger.info(f"Skipping model patch for {instance_id} (--no-patch mode)")
 
+        # Reject submitted changes to files that control pytest itself.
+        if not skip_patch:
+            status = container.exec_run(
+                ["git", "status", "--porcelain", "--untracked-files=all"],
+                workdir=CONTAINER_WORKDIR,
+                user=CONTAINER_USER,
+            )
+            if status.exit_code != 0:
+                raise EvaluationError(
+                    instance_id, "Could not inspect submitted changes", logger
+                )
+            protected = {
+                "conftest.py",
+                "pytest.ini",
+                "tox.ini",
+                "setup.cfg",
+                "pyproject.toml",
+            }
+            for entry in status.output.decode("utf-8").splitlines():
+                paths = entry[3:].split(" -> ")
+                if any(PurePosixPath(p.strip('"')).name in protected for p in paths):
+                    raise EvaluationError(
+                        instance_id,
+                        "Submitted patch modifies test configuration",
+                        logger,
+                    )
+
         # Get git diff before running eval script
         git_diff_output_before = (
             container.exec_run(
