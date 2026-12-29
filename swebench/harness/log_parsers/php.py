@@ -1,6 +1,8 @@
 import re
+
 from swebench.harness.constants import TestStatus
 from swebench.types import TestSpec
+from swebench.utils import ansi_escape
 
 
 def parse_log_phpunit(log: str, test_spec: TestSpec) -> dict[str, str]:
@@ -18,7 +20,8 @@ def parse_log_phpunit(log: str, test_spec: TestSpec) -> dict[str, str]:
     suite_pattern = r"^(\w.+) \(.+\)$"
     test_pattern = r"^\s*([✔✘↩])\s*(.*)$"
 
-    for line in log.split("\n"):
+    # TestDox can style both the suite name and the result symbol.
+    for line in ansi_escape(log).splitlines():
         suite_match = re.match(suite_pattern, line)
         if suite_match:
             suite = suite_match.groups()[0]
