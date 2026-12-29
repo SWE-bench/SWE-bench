@@ -6,6 +6,7 @@
 # we mount and run this script in the Sandbox to control the rate at which stdio is streamed to
 # the container.
 import asyncio
+import codecs
 import sys
 import argparse
 
@@ -21,28 +22,13 @@ async def exec(command: str) -> int:
         limit=1024 * 1024,
     )
 
-    stdout_lines = []
-    stderr_lines = []
-
-    async def read_stream(stream, lines, fd):
+    async def read_stream(stream, output):
         tokens = STDIO_RATE_LIMIT_BYTES_PER_SEC
         last_refill = asyncio.get_event_loop().time()
+        buffer = bytearray()
 
-        while True:
-            try:
-                line = await stream.readline()
-                if not line:
-                    break
-            except (asyncio.LimitOverrunError, ValueError):
-                # buffer exceeded asyncio stream limit
-                fallback_chunk_size = 8192
-                line = await stream.read(fallback_chunk_size)
-                if not line:
-                    break
-
-            remaining_data = line
-            buffer = bytearray()
-
+        # readline() discards an over-limit line before raising ValueError.
+        while remaining_data := await stream.read(8192):
             while remaining_data:
                 current_time = asyncio.get_event_loop().time()
                 time_passed = current_time - last_refill
@@ -67,42 +53,24 @@ async def exec(command: str) -> int:
                     continue
 
                 buffer.extend(remaining_data[:chunk_size])
-
-                # Find last valid UTF-8 character boundary.
-                # This is to avoid partial characters being written to
-                # container stdout/stderr, which results in a very small
-                # chance of errors of the form: "Error reading stream: 'utf-8' codec can't decode bytes in position ..."
-                valid_bytes = len(
-                    buffer.decode("utf-8", errors="ignore").encode("utf-8")
-                )
-
-                if valid_bytes > 0:
-                    chunk = buffer[:valid_bytes]
-                    if fd == "stdout":
-                        sys.stdout.buffer.write(chunk)
-                        sys.stdout.buffer.flush()
-                    else:
-                        sys.stderr.buffer.write(chunk)
-                        sys.stderr.buffer.flush()
-
-                    buffer = buffer[valid_bytes:]
-                    tokens -= valid_bytes
-
                 remaining_data = remaining_data[chunk_size:]
+                tokens -= chunk_size
 
-            if buffer:
-                if fd == "stdout":
-                    sys.stdout.buffer.write(buffer)
-                    sys.stdout.buffer.flush()
-                else:
-                    sys.stderr.buffer.write(buffer)
-                    sys.stderr.buffer.flush()
+                # Carry incomplete UTF-8 characters across reads and rate-limited
+                # writes. Pass other bytes through unchanged, even if invalid.
+                _, consumed = codecs.utf_8_decode(buffer, "surrogateescape")
+                if consumed:
+                    output.write(buffer[:consumed])
+                    output.flush()
+                    del buffer[:consumed]
 
-            lines.append(line)
+        if buffer:
+            output.write(buffer)
+            output.flush()
 
     await asyncio.gather(
-        read_stream(p.stdout, stdout_lines, "stdout"),
-        read_stream(p.stderr, stderr_lines, "stderr"),
+        read_stream(p.stdout, sys.stdout.buffer),
+        read_stream(p.stderr, sys.stderr.buffer),
     )
 
     return await p.wait()
