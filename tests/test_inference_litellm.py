@@ -157,3 +157,34 @@ def test_litellm_inference_skips_existing_ids(tmp_path):
 
     assert not out.exists() or out.read_text().strip() == ""
     _fake_litellm.completion.assert_not_called()
+
+
+def test_resume_keeps_inference_shard_boundaries(tmp_path):
+    import json
+
+    from datasets import Dataset
+
+    _fake_litellm.completion.reset_mock(return_value=True, side_effect=True)
+    _fake_litellm.completion.return_value = _response()
+    dataset = Dataset.from_dict(
+        {"instance_id": ["d", "b", "c", "a"], "text": ["dddd", "bb", "ccc", "a"]}
+    )
+    args = dict(
+        dataset_name_or_path="org/example",
+        split="test",
+        model_name_or_path="litellm/gpt-4o",
+        shard_id=0,
+        num_shards=2,
+        output_dir=tmp_path,
+        model_args=None,
+    )
+    with mock.patch.object(run_api, "load_dataset", return_value={"test": dataset}):
+        # Stop after one prediction, then resume the same shard.
+        run_api.main(**args, max_cost=0.01)
+        assert _fake_litellm.completion.call_count == 1
+        run_api.main(**args, max_cost=None)
+
+    output = next(tmp_path.glob("*.jsonl"))
+    ids = [json.loads(line)["instance_id"] for line in output.read_text().splitlines()]
+    assert ids == ["a", "b"]
+    assert _fake_litellm.completion.call_count == 2

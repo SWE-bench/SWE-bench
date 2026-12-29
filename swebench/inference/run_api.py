@@ -636,14 +636,15 @@ def main(
     dataset = dataset[split]
     lens = np.array(list(map(len, dataset["text"])))
     dataset = dataset.select(np.argsort(lens))
+    # Each output file only tracks its own shard. Keep the boundaries stable on resume.
+    if shard_id is not None and num_shards is not None:
+        dataset = dataset.shard(num_shards, shard_id, contiguous=True)
     if len(existing_ids) > 0:
         dataset = dataset.filter(
             lambda x: x["instance_id"] not in existing_ids,
             desc="Filtering out existing ids",
             load_from_cache_file=False,
         )
-    if shard_id is not None and num_shards is not None:
-        dataset = dataset.shard(num_shards, shard_id, contiguous=True)
     inference_args = {
         "test_dataset": dataset,
         "model_name_or_path": model_name_or_path,
