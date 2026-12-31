@@ -181,6 +181,7 @@ def get_eval_tests_report(
     gold_results: dict[str, str],
     calculate_to_fail: bool = False,
     eval_type: EvalType = EvalType.PASS_AND_FAIL,
+    require_pass: bool = False,
 ) -> dict[str, dict[str, list[str]]]:
     """
     Create a report based on failure/pass change from gold results to eval results.
@@ -189,6 +190,10 @@ def get_eval_tests_report(
         eval_sm (dict): evaluation status map
         gold_results (dict): gold results
         calculate_to_fail (bool): whether to calculate metrics for "x to fail" tests
+        eval_type (EvalType): fail_only treats missing tests as passed unless
+            require_pass is set
+        require_pass (bool): when the parser records per-test statuses, fail_only
+            requires each test to be PASSED instead of merely not FAILED
     Returns:
         report (dict): report of metrics
 
@@ -218,14 +223,22 @@ def get_eval_tests_report(
         elif test_failed(test_case, eval_status_map):
             failed.append(test_case)
 
-    def check_fail_only(test_case, eval_status_map, success, failed):
-        if (
-            test_case in eval_status_map
-            and eval_status_map[test_case] == TestStatus.FAILED.value
-        ):
-            failed.append(test_case)
+    def check_fail_only(test_case, eval_status_map, success, failed, allow_skip=False):
+        status = eval_status_map.get(test_case)
+        if require_pass and eval_status_map:
+            # Per-test statuses were recorded, so an absent test did not run.
+            ok = status == TestStatus.PASSED.value or (
+                allow_skip and status == TestStatus.SKIPPED.value
+            )
         else:
-            success.append(test_case)
+            ok = status != TestStatus.FAILED.value
+        (success if ok else failed).append(test_case)
+
+    def check_p2p(test_case, eval_status_map, success, failed):
+        if eval_type == EvalType.PASS_AND_FAIL:
+            check_maintained(test_case, eval_status_map, success, failed)
+        else:
+            check_fail_only(test_case, eval_status_map, success, failed, allow_skip=True)
 
     check_test_case = (
         check_pass_and_fail if eval_type == EvalType.PASS_AND_FAIL else check_fail_only
@@ -238,9 +251,6 @@ def get_eval_tests_report(
         check_test_case(test_case, eval_status_map, f2p_success, f2p_failure)
 
     # Calculate maintenance metrics
-    check_p2p = (
-        check_maintained if eval_type == EvalType.PASS_AND_FAIL else check_fail_only
-    )
     p2p_success = []
     p2p_failure = []
     for test_case in gold_results[PASS_TO_PASS]:
@@ -382,8 +392,14 @@ def get_eval_report(
     }
 
     eval_type = EvalType(test_spec.eval_type)
+    parser = PARSER_REGISTRY[test_spec.log_parser]
 
-    report = get_eval_tests_report(eval_status_map, eval_ref, eval_type=eval_type)
+    report = get_eval_tests_report(
+        eval_status_map,
+        eval_ref,
+        eval_type=eval_type,
+        require_pass=getattr(parser, "reports_passes", False),
+    )
     if get_resolution_status(report) == ResolvedStatus.FULL.value:
         report_map[instance_id]["resolved"] = True
 

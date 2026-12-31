@@ -525,10 +525,25 @@ def parse_log_marked(log: str, test_spec: TestSpec) -> dict[str, str]:
     """
     test_status_map = {}
     for line in log.split("\n"):
-        if re.search(r"^\d+\)\s(.*)", line):
-            test = re.search(r"^\d+\)\s(.*)", line).group(1)
-            test_status_map[test.strip()] = TestStatus.FAILED.value
+        passed = re.match(r"^PASSED\s+(.*)", line)
+        failed = re.match(r"^(?:FAILED\s+|\d+\)\s+)(.*)", line)
+        skipped = re.match(r"^SKIPPED\s+(.*)", line)
+        if passed:
+            test_status_map.setdefault(
+                passed.group(1).strip(), TestStatus.PASSED.value
+            )
+        elif failed:
+            test_status_map[failed.group(1).strip()] = TestStatus.FAILED.value
+        elif skipped:
+            test_status_map.setdefault(
+                skipped.group(1).strip(), TestStatus.SKIPPED.value
+            )
     return test_status_map
+
+
+# The jasmine helper added in make_test_spec logs every spec's status, so a
+# FAIL_TO_PASS test absent from the map did not run rather than passed.
+parse_log_marked.reports_passes = True
 
 
 def parse_log_p5js(log: str, test_spec: TestSpec) -> dict[str, str]:

@@ -10,6 +10,7 @@ from tqdm import tqdm
 from typing import cast
 from swebench.harness.constants import (
     END_TEST_OUTPUT,
+    START_TEST_OUTPUT,
     TEST_EXIT_CODE,
     TEST_EXIT_CODE_VAR,
 )
@@ -241,6 +242,65 @@ def record_test_exit_code(eval_script_list: list[str]) -> list[str]:
     return eval_script_list
 
 
+# jasmine's default reporter lists only failures, so under EvalType.FAIL_ONLY a
+# FAIL_TO_PASS test that never ran is indistinguishable from one that passed. A
+# helper reporter logs every spec's status, which the marked parser records so
+# grading can require the FAIL_TO_PASS test to have actually passed (#770).
+JASMINE_HELPER_PATH = "/tmp/swebench_jasmine_helper.js"
+JASMINE_HELPER_JS = r"""jasmine.getEnv().addReporter({
+  specDone: function(result) {
+    if (result.status === 'passed') {
+      console.log('\nPASSED ' + result.fullName);
+    } else if (result.status === 'failed') {
+      console.log('\nFAILED ' + result.fullName);
+    } else {
+      console.log('\nSKIPPED ' + result.fullName);
+    }
+  }
+});"""
+
+
+def add_jasmine_pass_reporting(
+    eval_script_list: list[str], log_parser: str
+) -> list[str]:
+    """Add a Jasmine helper that logs every spec's status for fail_only grading.
+
+    The helper is written before the test output start marker and loaded with
+    --helper, so the default reporter and its summary stay intact. Scripts
+    without a jasmine command are left untouched.
+    """
+    if log_parser != "parse_log_marked":
+        return eval_script_list
+    start = next(
+        (i for i, line in enumerate(eval_script_list) if START_TEST_OUTPUT in line),
+        None,
+    )
+    end = next(
+        (i for i, line in enumerate(eval_script_list) if END_TEST_OUTPUT in line),
+        None,
+    )
+    if start is None or end is None or end <= start:
+        return eval_script_list
+    commands = []
+    changed = False
+    for line in eval_script_list[start + 1 : end]:
+        if "jasmine" in line and "--helper=" not in line:
+            line = f"{line} --helper={JASMINE_HELPER_PATH}"
+            changed = True
+        commands.append(line)
+    if not changed:
+        return eval_script_list
+    return [
+        *eval_script_list[:start],
+        f"cat > {JASMINE_HELPER_PATH} <<'SWEBENCH_JASMINE_HELPER'",
+        *JASMINE_HELPER_JS.splitlines(),
+        "SWEBENCH_JASMINE_HELPER",
+        eval_script_list[start],
+        *commands,
+        *eval_script_list[end:],
+    ]
+
+
 def _parse_image_assets(raw) -> dict:
     """image_assets ships as a JSON string in the HF datasets, dict when local."""
     if not raw:
@@ -260,8 +320,9 @@ def make_test_spec(instance: dict) -> TestSpec:
     return TestSpec(
         instance_id=instance["instance_id"],
         image=instance["image"],
-        eval_script_list=record_test_exit_code(
-            parse_eval_script(instance["eval_script"])
+        eval_script_list=add_jasmine_pass_reporting(
+            record_test_exit_code(parse_eval_script(instance["eval_script"])),
+            instance["log_parser"],
         ),
         repo=instance["repo"],
         version=instance["version"],
