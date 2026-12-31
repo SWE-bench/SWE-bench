@@ -1,5 +1,5 @@
-from swebench.harness.log_parsers.java import parse_log_gradle_custom, parse_log_maven
 from swebench.harness.constants import TestStatus
+from swebench.harness.log_parsers.java import parse_log_gradle_custom, parse_log_maven
 
 
 class TestParseLogGradleCustom:
@@ -75,6 +75,92 @@ class TestParseLogMaven:
         assert result["com.example.Test#testOne"] == TestStatus.PASSED.value
         assert result["com.example.Test#testTwo"] == TestStatus.PASSED.value
         assert result["com.example.Test#testThree"] == TestStatus.FAILED.value
+
+    def test_missing_build_result_does_not_shift_later_tests(self):
+        log = """+ mvnd test -Dtest=Example#first
+[INFO] Processing build on daemon 7270f9c1
+Exception in thread "main" org.mvndaemon.mvnd.common.DaemonException$StaleAddressException: disconnected
++ mvnd test -Dtest=Example#second
+[INFO] Processing build on daemon 2a2a1fa0
+[INFO] BUILD SUCCESS
++ mvnd test -Dtest=Example#third
+[INFO] Processing build on daemon 2a2a1fa0
+[INFO] BUILD FAILURE
+"""
+        assert parse_log_maven(log, test_spec=None) == {
+            "Example#second": TestStatus.PASSED.value,
+            "Example#third": TestStatus.FAILED.value,
+        }
+
+    def test_incomplete_group_does_not_guess_which_result_is_missing(self):
+        log = """+ mvnd test -Dtest=Example#completed
+[INFO] BUILD SUCCESS
++ mvnd test -Dtest=Example#first
++ mvnd test -Dtest=Example#second
+[INFO] BUILD SUCCESS
++ mvnd test -Dtest=Example#third
+[INFO] BUILD FAILURE
+"""
+        assert parse_log_maven(log, test_spec=None) == {
+            "Example#completed": TestStatus.PASSED.value,
+        }
+
+    def test_connection_failure_precedes_daemon_start(self):
+        log = """+ mvnd test -Dtest=Example#first
+Exception in thread "main" org.mvndaemon.mvnd.common.DaemonException$ConnectException: timeout
++ mvnd test -Dtest=Example#second
+[INFO] Processing build on daemon 0d53a000
+[INFO] BUILD FAILURE
+"""
+        assert parse_log_maven(log, test_spec=None) == {
+            "Example#second": TestStatus.FAILED.value,
+        }
+
+    def test_conflicting_daemon_events_do_not_shift_results(self):
+        # The exception arrived late. There are two terminal events in
+        # the second run, so we cannot safely attribute the success.
+        log = """+ mvnd test -Dtest=Example#first
+[INFO] Processing build on daemon 7270f9c1
++ mvnd test -Dtest=Example#second
+[INFO] Processing build on daemon 2a2a1fa0
+Exception in thread "main" org.mvndaemon.mvnd.common.DaemonException$StaleAddressException: disconnected
+[INFO] BUILD SUCCESS
+"""
+        assert parse_log_maven(log, test_spec=None) == {}
+        assert parse_log_maven(log + "[INFO] BUILD FAILURE\n", test_spec=None) == {}
+
+    def test_interleaved_results_keep_their_order_across_commands(self):
+        log = """+ mvnd test -Dtest=Example#first
++ mvnd test -Dtest=Example#second
+[INFO] BUILD SUCCESS
++ mvnd test -Dtest=Example#third
+[INFO] BUILD FAILURE
+[INFO] BUILD SUCCESS
+"""
+        assert parse_log_maven(log, test_spec=None) == {
+            "Example#first": TestStatus.PASSED.value,
+            "Example#second": TestStatus.FAILED.value,
+            "Example#third": TestStatus.PASSED.value,
+        }
+
+    def test_setup_build_cannot_fill_a_gap_in_the_test_results(self):
+        log = """[INFO] BUILD SUCCESS
++ mvnd test -Dtest=Example#first
++ mvnd test -Dtest=Example#second
+[INFO] BUILD FAILURE
+"""
+        assert parse_log_maven(log, test_spec=None) == {}
+
+    def test_results_before_all_shell_traces(self):
+        log = """[INFO] BUILD SUCCESS
+[INFO] BUILD FAILURE
++ mvnd test -Dtest=Example#first
++ mvnd test -Dtest=Example#second
+"""
+        assert parse_log_maven(log, test_spec=None) == {
+            "Example#first": TestStatus.PASSED.value,
+            "Example#second": TestStatus.FAILED.value,
+        }
 
     def test_delayed_build_result_after_marker(self):
         """Test when BUILD SUCCESS appears after end marker due to buffering."""
