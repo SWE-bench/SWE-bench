@@ -1,4 +1,5 @@
 import re
+
 from swebench.harness.constants import TestStatus
 from swebench.types import TestSpec
 
@@ -10,17 +11,25 @@ def parse_log_maven(log: str, test_spec: TestSpec) -> dict[str, str]:
     parser to work, each test must be run individually, and then we look for
     BUILD (SUCCESS|FAILURE) in the logs.
 
-    Handles race conditions where multiple test commands appear before their
-    BUILD results due to concurrent output from shell tracing and Maven.
+    Shell traces can run ahead of Maven output. Match a group in FIFO order
+    only once all its results arrive. Otherwise one missing BUILD line can
+    shift every later result to the preceding test.
 
     Args:
         log (str): log content
     Returns:
         dict: test case to test status mapping
     """
-    test_status_map = {}
+    test_status_map: dict[str, str] = {}
     pending_tests: list[str] = []
-    unmatched_results: list[str] = []
+    pending_results: list[str] = []
+    early_results: list[str] = []
+    run_starts: list[int] = []
+    interrupted = False
+    daemon_error_pattern = (
+        r'^Exception in thread "main" org\.mvndaemon\.mvnd\.common\.'
+        r"DaemonException\$(StaleAddressException|ConnectException):"
+    )
 
     # Get the test name from the command used to execute the test.
     # Assumes we run evaluation with set -x
@@ -32,34 +41,66 @@ def parse_log_maven(log: str, test_spec: TestSpec) -> dict[str, str]:
         if test_name_match:
             pending_tests.append(test_name_match.groups()[0])
 
-        result_match = re.match(result_pattern, line.strip())
-        if result_match:
-            status = result_match.groups()[0]
-            if pending_tests:
-                test_name = pending_tests.pop(0)
-                if status == "SUCCESS":
-                    test_status_map[test_name] = TestStatus.PASSED.value
-                elif status == "FAILURE":
-                    test_status_map[test_name] = TestStatus.FAILED.value
+        # Record the position of each mvnd start in the stream of outcomes.
+        # A daemon error alone doesn't identify the interrupted command.
+        line = line.strip()
+        if pending_tests and line.startswith("[INFO] Processing build on daemon "):
+            run_starts.append(len(pending_results))
+        if pending_tests and (error := re.match(daemon_error_pattern, line)):
+            # A connection failure happens before the daemon starts the build.
+            if error.group(1) == "ConnectException":
+                run_starts.append(len(pending_results))
+            interrupted = True
+            pending_results.append(TestStatus.ERROR.value)
+            continue
+
+        result_match = re.match(result_pattern, line)
+        if not result_match:
+            continue
+        status = (
+            TestStatus.PASSED.value
+            if result_match.group(1) == "SUCCESS"
+            else TestStatus.FAILED.value
+        )
+        if not pending_tests:
+            early_results.append(status)
+            continue
+
+        pending_results.append(status)
+        if not interrupted and len(pending_results) == len(pending_tests):
+            test_status_map.update(zip(pending_tests, pending_results))
+            pending_tests.clear()
+            pending_results.clear()
+            run_starts.clear()
+
+    if (
+        interrupted
+        and len(pending_results) == len(pending_tests)
+        and run_starts == list(range(len(pending_tests)))
+    ):
+        # Each command has one run boundary and one terminal event.
+        # Report only tests with an actual BUILD result.
+        missing = []
+        for name, outcome in zip(pending_tests, pending_results):
+            if outcome == TestStatus.ERROR.value:
+                missing.append(name)
             else:
-                # Track unmatched results for later matching
-                unmatched_results.append(status)
+                test_status_map[name] = outcome
+        pending_tests = missing
+    elif (
+        not test_status_map
+        and not pending_results
+        and not run_starts
+        and len(early_results) == len(pending_tests)
+    ):
+        # All results may precede the shell trace. Never use a stray setup
+        # BUILD to fill a gap in a partially observed group.
+        return dict(zip(pending_tests, early_results))
 
-    # Match any remaining pending tests with unmatched results (FIFO order)
-    # This handles cases where BUILD results appear after other output
-    while pending_tests and unmatched_results:
-        test_name = pending_tests.pop(0)
-        status = unmatched_results.pop(0)
-        if status == "SUCCESS":
-            test_status_map[test_name] = TestStatus.PASSED.value
-        elif status == "FAILURE":
-            test_status_map[test_name] = TestStatus.FAILED.value
-
-    # Warn if there are still pending tests without results
     if pending_tests:
         print(
-            f"[WARNING] Maven log parser: {len(pending_tests)} test(s) had no BUILD result: "
-            f"{pending_tests}"
+            f"[WARNING] Maven log parser: {len(pending_tests)} test(s) "
+            f"had no unambiguous BUILD result: {pending_tests}"
         )
 
     return test_status_map
