@@ -33,16 +33,19 @@ def parse_log_cucumber(log: str, test_spec: TestSpec) -> dict[str, str]:
     """
     test_status_map = {}
 
-    pattern = r"^(.*) \.+(\.|F)"
+    # Jekyll appends the elapsed time after the Cucumber step markers.
+    pattern = r"^(.+  Scenario: .+) ([.FUPA-]+)(?: \([\d.eE+-]+s\))?$"
 
     for line in log.split("\n"):
         match = re.match(pattern, line.strip())
         if match:
-            test_name, outcome = match.groups()
-            if outcome == ".":
-                test_status_map[test_name] = TestStatus.PASSED.value
-            elif outcome == "F":
+            test_name, steps = match.groups()
+            if any(marker in steps for marker in "FAU"):
                 test_status_map[test_name] = TestStatus.FAILED.value
+            elif "P" in steps or "-" in steps:
+                test_status_map[test_name] = TestStatus.SKIPPED.value
+            else:
+                test_status_map[test_name] = TestStatus.PASSED.value
 
     return test_status_map
 
