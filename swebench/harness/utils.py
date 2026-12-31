@@ -1,4 +1,6 @@
 import json
+import re
+import shlex
 import traceback
 
 from argparse import ArgumentTypeError
@@ -10,6 +12,9 @@ from tqdm import tqdm
 from typing import cast
 from swebench.harness.constants import (
     END_TEST_OUTPUT,
+    SPEC_PASSED_PREFIX,
+    SPEC_RESULTS_RECORDED,
+    START_TEST_OUTPUT,
     TEST_EXIT_CODE,
     TEST_EXIT_CODE_VAR,
 )
@@ -219,6 +224,203 @@ def parse_eval_script(eval_script: str) -> list[str]:
     ]
 
 
+_JASMINE_BIN_RE = re.compile(
+    r"(?:\bnode\s+)?(?P<bin>(?:\./)?node_modules/\.bin/jasmine)\b"
+)
+_JASMINE_CONFIG_RE = re.compile(
+    r"--config(?:=|\s+)(?:\"([^\"]+)\"|'([^']+)'|([^\s'\";&|]+))"
+)
+_JASMINE_DEFAULT_CONFIG = "spec/support/jasmine.json"
+_JASMINE_REPORTER_PATH = "/tmp/swebench_jasmine_reporter.cjs"
+_GIT_CHECKOUT_SHA_RE = re.compile(r"^\s*git\s+checkout\s+([0-9a-f]{7,40})\b")
+
+
+def _jasmine_reporter_setup_lines() -> list[str]:
+    """Shell commands that write a CJS preload reporter for Jasmine CLI runs.
+
+    Works on both CommonJS and ``"type": "module"`` packages across Jasmine 3.x
+    and 4.x+ without modifying any tracked repository file or requiring extra
+    npm packages.
+
+    In Jasmine 3.1/3.2, ``Jasmine.prototype.execute`` registers
+    ``this.completionReporter`` (whose ``jasmineDone`` calls ``process.exit``
+    synchronously) before calling ``this.env.execute()``. Wrapping
+    ``addReporter`` injects our reporter immediately before
+    ``completionReporter`` so ``jasmineDone`` flushes ``SPEC_RESULTS_RECORDED``
+    before exit, while keeping the ``env.execute`` fallback for Jasmine 4.x+.
+    """
+    return [
+        f"cat <<'EOF_SWEBENCH_JASMINE_REPORTER' > {_JASMINE_REPORTER_PATH}",
+        "const fs = require('fs');",
+        "const jasminePath = require.resolve('jasmine', { paths: [process.cwd()] });",
+        "const Jasmine = require(jasminePath);",
+        "const writeLine = function (line) {",
+        "  try {",
+        "    fs.writeSync(1, line);",
+        "  } catch (_err) {",
+        "    process.stdout.write(line);",
+        "  }",
+        "};",
+        "const swebenchReporter = {",
+        "  specDone: function (result) {",
+        "    if (result && result.status === 'passed' && result.fullName) {",
+        "      const name = String(result.fullName).replace(/[\\r\\n]+/g, ' ');",
+        f"      writeLine('\\n{SPEC_PASSED_PREFIX} ' + name + '\\n');",
+        "    }",
+        "  },",
+        "  jasmineDone: function () {",
+        f"    writeLine('\\n{SPEC_RESULTS_RECORDED}\\n');",
+        "  },",
+        "};",
+        "const registeredEnvs = new WeakSet();",
+        "const wrappedEnvs = new WeakSet();",
+        "const origAddReporter = Jasmine.prototype.addReporter;",
+        "if (typeof origAddReporter === 'function') {",
+        "  Jasmine.prototype.addReporter = function (reporter) {",
+        "    if (",
+        "      reporter &&",
+        "      reporter === this.completionReporter &&",
+        "      this.env &&",
+        "      !registeredEnvs.has(this.env)",
+        "    ) {",
+        "      registeredEnvs.add(this.env);",
+        "      origAddReporter.call(this, swebenchReporter);",
+        "    }",
+        "    return origAddReporter.apply(this, arguments);",
+        "  };",
+        "}",
+        "const origClearReporters = Jasmine.prototype.clearReporters;",
+        "if (typeof origClearReporters === 'function') {",
+        "  Jasmine.prototype.clearReporters = function () {",
+        "    if (this.env) {",
+        "      registeredEnvs.delete(this.env);",
+        "    }",
+        "    return origClearReporters.apply(this, arguments);",
+        "  };",
+        "}",
+        "const origExecute = Jasmine.prototype.execute;",
+        "Jasmine.prototype.execute = function () {",
+        "  const self = this;",
+        "  const env = this.env;",
+        "  if (env && !wrappedEnvs.has(env)) {",
+        "    wrappedEnvs.add(env);",
+        "    const origEnvAddReporter = env.addReporter;",
+        "    if (typeof origEnvAddReporter === 'function') {",
+        "      env.addReporter = function (reporter) {",
+        "        if (",
+        "          reporter &&",
+        "          reporter === self.completionReporter &&",
+        "          !registeredEnvs.has(env)",
+        "        ) {",
+        "          registeredEnvs.add(env);",
+        "          origEnvAddReporter.call(env, swebenchReporter);",
+        "        }",
+        "        return origEnvAddReporter.apply(this, arguments);",
+        "      };",
+        "    }",
+        "    const origEnvClearReporters = env.clearReporters;",
+        "    if (typeof origEnvClearReporters === 'function') {",
+        "      env.clearReporters = function () {",
+        "        registeredEnvs.delete(env);",
+        "        return origEnvClearReporters.apply(this, arguments);",
+        "      };",
+        "    }",
+        "    const origEnvExecute = env.execute;",
+        "    env.execute = function () {",
+        "      if (!registeredEnvs.has(env)) {",
+        "        registeredEnvs.add(env);",
+        "        origEnvAddReporter.call(env, swebenchReporter);",
+        "      }",
+        "      return origEnvExecute.apply(this, arguments);",
+        "    };",
+        "  }",
+        "  return origExecute.apply(this, arguments);",
+        "};",
+        "EOF_SWEBENCH_JASMINE_REPORTER",
+    ]
+
+
+def instrument_jasmine_eval_script(eval_script_list: list[str]) -> list[str]:
+    """Harden Jasmine eval scripts against skipped FAIL_TO_PASS tests (#770).
+
+    1. Restores the Jasmine config file (``--config=<path>``, defaulting to
+       ``spec/support/jasmine.json``) from the base commit (or removes it if
+       untracked at base) before ``test_patch`` is applied so a submitted model
+       patch cannot narrow ``spec_files`` to exclude ``FAIL_TO_PASS`` tests
+       while still letting ``test_patch`` override it.
+    2. Preloads a minimal Jasmine reporter that logs each passing spec's full
+       name so grading can require positive pass evidence for ``FAIL_TO_PASS``.
+
+    Non-Jasmine eval scripts are returned untouched.
+    """
+    if any(_JASMINE_REPORTER_PATH in line for line in eval_script_list):
+        return eval_script_list
+
+    start_idx = next(
+        (i for i, line in enumerate(eval_script_list) if START_TEST_OUTPUT in line),
+        None,
+    )
+    end_idx = next(
+        (i for i, line in enumerate(eval_script_list) if END_TEST_OUTPUT in line),
+        None,
+    )
+    if start_idx is None or end_idx is None or end_idx <= start_idx:
+        return eval_script_list
+
+    jasmine_indices: list[int] = []
+    config_paths: list[str] = []
+    for idx in range(start_idx + 1, end_idx):
+        line = eval_script_list[idx]
+        if _JASMINE_BIN_RE.search(line):
+            jasmine_indices.append(idx)
+            cfg_match = _JASMINE_CONFIG_RE.search(line)
+            cfg_path = (
+                next((g for g in cfg_match.groups() if g), _JASMINE_DEFAULT_CONFIG)
+                if cfg_match
+                else _JASMINE_DEFAULT_CONFIG
+            )
+            if cfg_path not in config_paths:
+                config_paths.append(cfg_path)
+
+    if not jasmine_indices:
+        return eval_script_list
+
+    base_ref = "HEAD"
+    for line in eval_script_list[:start_idx]:
+        sha_match = _GIT_CHECKOUT_SHA_RE.match(line)
+        if sha_match:
+            base_ref = sha_match.group(1)
+            break
+
+    updated = list(eval_script_list)
+    for idx in jasmine_indices:
+        if _JASMINE_REPORTER_PATH not in updated[idx]:
+            updated[idx] = _JASMINE_BIN_RE.sub(
+                rf"node -r {_JASMINE_REPORTER_PATH} \g<bin>",
+                updated[idx],
+            )
+
+    # Write the preload reporter immediately before the test-output start marker.
+    reporter_lines = _jasmine_reporter_setup_lines()
+    updated[start_idx:start_idx] = reporter_lines
+
+    # Restore Jasmine config files from base (or remove if created by the model
+    # patch) before test_patch is applied.
+    restore_cmds = [
+        (
+            f"git checkout {base_ref} -- {shlex.quote(cfg)} 2>/dev/null"
+            f" || rm -f {shlex.quote(cfg)}"
+        )
+        for cfg in config_paths
+    ]
+    apply_idx = next(
+        (i for i in range(start_idx) if updated[i].lstrip().startswith("git apply ")),
+        start_idx,
+    )
+    updated[apply_idx:apply_idx] = restore_cmds
+    return updated
+
+
 def record_test_exit_code(eval_script_list: list[str]) -> list[str]:
     """Make the eval script record the test command's own exit status.
 
@@ -261,7 +463,7 @@ def make_test_spec(instance: dict) -> TestSpec:
         instance_id=instance["instance_id"],
         image=instance["image"],
         eval_script_list=record_test_exit_code(
-            parse_eval_script(instance["eval_script"])
+            instrument_jasmine_eval_script(parse_eval_script(instance["eval_script"]))
         ),
         repo=instance["repo"],
         version=instance["version"],

@@ -53,6 +53,9 @@ END_TEST_OUTPUT = ">>>>> End Test Output"
 TEST_EXIT_CODE = ">>>>> Test Exit Code"
 # shell variable the eval script stashes the test command's $? in
 TEST_EXIT_CODE_VAR = "SWEBENCH_TEST_EXIT_CODE"
+# per-spec pass lines and sentinel emitted by the injected Jasmine reporter
+SPEC_PASSED_PREFIX = ">>>>> Spec Passed:"
+SPEC_RESULTS_RECORDED = ">>>>> Spec Results Recorded"
 
 # Constants - Evaluation Miscellaneous
 NON_TEST_EXTS = [

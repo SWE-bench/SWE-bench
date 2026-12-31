@@ -9,6 +9,7 @@ from swebench.harness.constants import (
     PASS_TO_FAIL,
     PASS_TO_PASS,
     RESET_FAILED,
+    SPEC_RESULTS_RECORDED,
     START_TEST_OUTPUT,
     TESTS_ERROR,
     TESTS_TIMEOUT,
@@ -50,12 +51,28 @@ SUITE_RAN = re.compile(
 # written after the end-of-output marker so it stays outside the parsed region
 TEST_EXIT_CODE_RE = re.compile(rf"{re.escape(TEST_EXIT_CODE)}:\s*(-?\d+)")
 
+# Standalone marker emitted by an instrumented pass-recording reporter (e.g.
+# Jasmine) when a suite finishes; signals that positive pass evidence was
+# recorded for every passing spec, so absent FAIL_TO_PASS tests must not pass.
+SPEC_RESULTS_RECORDED_RE = re.compile(
+    rf"^\s*{re.escape(SPEC_RESULTS_RECORDED)}\s*$", re.MULTILINE
+)
+
 
 # MARK: Utility functions
 def parse_test_exit_code(content: str) -> int | None:
     """Return the recorded test command exit status, or None if absent."""
     match = TEST_EXIT_CODE_RE.search(content)
     return int(match.group(1)) if match else None
+
+
+def _has_recorded_spec_results(log_fp: str) -> bool:
+    """Return True if an instrumented pass-recording reporter emitted its sentinel."""
+    try:
+        with open(log_fp) as f:
+            return bool(SPEC_RESULTS_RECORDED_RE.search(f.read()))
+    except OSError:
+        return False
 
 
 def _resolve_case(case: str, sm: dict[str, str]) -> str | None:
@@ -152,7 +169,12 @@ def get_logs_eval(test_spec: TestSpec, log_fp: str) -> tuple[dict[str, str], boo
             # differs, e.g. on Modal), so fall back to the whole log rather than
             # reporting a run with no results at all.
             status_map = log_parser(content, test_spec)
-        if not status_map and not SUITE_RAN.search(content):
+        spec_results_recorded = bool(SPEC_RESULTS_RECORDED_RE.search(content))
+        if (
+            not status_map
+            and not SUITE_RAN.search(content)
+            and not spec_results_recorded
+        ):
             # No parsed results *and* no sign the suite ran: the run is invalid, not
             # a pass. Under EvalType.FAIL_ONLY an absent test counts as success, so
             # without this a suite that never started (e.g. a browser that fails to
@@ -181,6 +203,7 @@ def get_eval_tests_report(
     gold_results: dict[str, str],
     calculate_to_fail: bool = False,
     eval_type: EvalType = EvalType.PASS_AND_FAIL,
+    require_pass_for_f2p: bool = False,
 ) -> dict[str, dict[str, list[str]]]:
     """
     Create a report based on failure/pass change from gold results to eval results.
@@ -227,6 +250,17 @@ def get_eval_tests_report(
         else:
             success.append(test_case)
 
+    has_recorded_passes = any(
+        status in (TestStatus.PASSED.value, TestStatus.XFAIL.value)
+        for status in eval_status_map.values()
+    )
+    check_f2p = (
+        check_pass_and_fail
+        if eval_type == EvalType.PASS_AND_FAIL
+        or require_pass_for_f2p
+        or has_recorded_passes
+        else check_fail_only
+    )
     check_test_case = (
         check_pass_and_fail if eval_type == EvalType.PASS_AND_FAIL else check_fail_only
     )
@@ -235,7 +269,7 @@ def get_eval_tests_report(
     f2p_success = []
     f2p_failure = []
     for test_case in gold_results[FAIL_TO_PASS]:
-        check_test_case(test_case, eval_status_map, f2p_success, f2p_failure)
+        check_f2p(test_case, eval_status_map, f2p_success, f2p_failure)
 
     # Calculate maintenance metrics
     check_p2p = (
@@ -382,8 +416,14 @@ def get_eval_report(
     }
 
     eval_type = EvalType(test_spec.eval_type)
+    require_pass_for_f2p = _has_recorded_spec_results(test_log_path)
 
-    report = get_eval_tests_report(eval_status_map, eval_ref, eval_type=eval_type)
+    report = get_eval_tests_report(
+        eval_status_map,
+        eval_ref,
+        eval_type=eval_type,
+        require_pass_for_f2p=require_pass_for_f2p,
+    )
     if get_resolution_status(report) == ResolvedStatus.FULL.value:
         report_map[instance_id]["resolved"] = True
 
